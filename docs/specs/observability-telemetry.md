@@ -196,6 +196,12 @@ Code: [telemetry.py](../../src/engine/telemetry.py) (allowlists, validators, saf
 - Silent failures found on the way: the OTLP HTTP exporter returns `FAILURE` on an HTTP error or a timeout without raising, and `SafeSpanExporter` and `SafeLogExporter` counted only exceptions. Both now count a returned `FAILURE` as `export_failed` and keep per-process tallies (`telemetry.export_summary()`); `erp_cli` prints `stage=telemetry langfuse_exported=N langfuse_failed=M ...` after every command (OBS-24).
 - The live check (a `propose` on AWS after #179 and #180 are deployed: the summary line, then the generation in Langfuse with the run's trace ID) is #182.
 
+## Implementation notes (#175)
+
+- First run by dispatch 2026-11-28 (run 46148959020, 13:18 UTC, about 15 s of work): log `billing day=2026-11-27 status=pass push=ok` and `billing report=stored`; the job's steps print no amount, and the log has 0 matches of the AWS account ID. `reports/billing/2026-11-27.json` (1,621 bytes) is the only object under `reports/`. All 7 days `pass`; 2026-11-26 has one project with spend (the #156 evaluation run, counted from its merged report), the other days a bucket with no results (no spend).
+- Grafana: the four gauges arrive as 4 series with labels `deployment_environment_name`, `service_name`, `job` only (the resource attribute is promoted); `aorte_billing_known` is 1. Both billing rules are `inactive`, health `ok`.
+- Lateness (`F-104`): not measurable yet, because no day in the window had spend on the day before a run. The 2026-11-26 spend was visible at 2026-11-28 13:18 UTC.
+
 ## Open questions
 
-- How late the OpenAI Costs API shows a finished day (#175).
+- How late the OpenAI Costs API shows a day's spend (`F-104`): measure on the first run after a day with spend.
