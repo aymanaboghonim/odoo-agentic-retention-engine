@@ -299,6 +299,76 @@ METRICS: Mapping[str, tuple[str, str, str]] = {
     ),
 }
 
+# #178: counters whose series must exist at 0 before their first event. An OTel counter
+# starts its series only at the first `add()`, so Prometheus `increase()` has no earlier sample
+# and reads the first event as 0, and a rule filtered on a label value that never happened sees
+# no data (found live in #133). Only closed-set label combinations that the engine really uses.
+PRIMED: Mapping[str, tuple[Mapping[str, str], ...]] = {
+    "aorte.reconcile.resolutions": tuple(
+        {"aorte.resolution": value}
+        for value in (
+            "completed",
+            "message_not_sent",
+            "coupon_not_created",
+            "unverified",
+            "decision_rejected",
+            "coupon_deactivated",
+        )
+    ),
+    "aorte.telemetry.dropped": tuple(
+        {"aorte.signal": signal, "aorte.reason": reason}
+        for signal in ("span", "log", "attribute", "label", "langfuse")
+        for reason in ("daily_cap", "filtered", "export_failed")
+    ),
+    "aorte.scan.carts": ({"aorte.outcome": "scanned"}, {"aorte.outcome": "created"}),
+    "aorte.execution.effects": tuple(
+        {"aorte.effect": effect, "aorte.outcome": outcome}
+        for effect in ("coupon", "message")
+        for outcome in ("confirmed", "not_sent", "unknown")
+    ),
+}
+
+
+PRIME_FLUSH_TIMEOUT_MS = 3_000
+
+
+def _prime(primed: Mapping[str, tuple[Mapping[str, str], ...]]) -> None:
+    for name, label_sets in primed.items():
+        for labels in label_sets:
+            count(name, 0, labels)
+
+
+def _flush_primed(meter_provider: MeterProvider) -> None:
+    """#178: export the 0 samples now, so a process shorter than one export interval (an
+    operator `execute`, about 10 s) still sends 0 before its real value at exit. Bounded and
+    never raises: telemetry never fails or blocks a run for long (OBS-5)."""
+    try:
+        meter_provider.force_flush(timeout_millis=PRIME_FLUSH_TIMEOUT_MS)
+    except Exception:  # noqa: BLE001
+        LOG.debug("telemetry prime flush failed")
+
+
+def prime_llm(model: str) -> None:
+    """#178: start the LLM token and cost series at 0 for the model this process calls.
+
+    Called by the entry points (worker, operator CLI) with `proposal_provider.MODEL`, so the
+    telemetry module stays a leaf (OBS-10) and the fingerprinted proposal files stay unchanged.
+    Without a metric reader every instrument is a no-op.
+    """
+    labels = {"gen_ai.request.model": model}
+    _prime(
+        {
+            "aorte.llm.tokens": tuple(
+                {**labels, "gen_ai.token.type": kind} for kind in ("input", "output")
+            ),
+            "aorte.llm.cost_usd": (labels,),
+        }
+    )
+    handle = _STATE.handle
+    if handle is not None and handle.meter_provider is not None:
+        _flush_primed(handle.meter_provider)
+
+
 # ---------------------------------------------------------------- PII and secret scanner
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
@@ -1119,6 +1189,8 @@ def configure(
                 "1 while this engine process runs (#163)",
                 lambda: [(1, {})],
             )
+            _prime(PRIMED)  # #178: series exist at 0 before the first event
+            _flush_primed(meter_provider)
     return handle
 
 

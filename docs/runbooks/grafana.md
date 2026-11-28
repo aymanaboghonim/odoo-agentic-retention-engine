@@ -61,7 +61,7 @@ Fire tests (in the #133 session, stack running, deployed from `main`):
 | Runtime state is not active | admin API: set `fallback_fixed_rule` with a reason | set `active` again |
 | Held effects above 0, telemetry dropped at the daily cap, held run closed unverified (#132) | `alert_test_mode = true` in `terraform.tfvars`, plan and apply | set it back to `false`, plan and apply |
 
-Results of 2026-11-28 (#133, [report](../../evals/aws-mvp/results/2026-11-28-tier2-close/README.md)): "Worker reports no data" fired about 11 minutes after the pause (5 minutes `for` plus about 5 minutes until the paused worker's last samples go stale); "Runtime state is not active" fired about 2 minutes after the change; "Held effects above 0" fired for real held runs and in test mode. "Held run closed unverified" and "Telemetry dropped at the daily cap" cannot fire, even in test mode, until their counters start at 0 for every label value (#178). Emails arrived for the rules that fired.
+Results of 2026-11-28 (#133, [report](../../evals/aws-mvp/results/2026-11-28-tier2-close/README.md)): "Worker reports no data" fired about 11 minutes after the pause (5 minutes `for` plus about 5 minutes until the paused worker's last samples go stale); "Runtime state is not active" fired about 2 minutes after the change; "Held effects above 0" fired for real held runs and in test mode. "Held run closed unverified" and "Telemetry dropped at the daily cap" could not fire, even in test mode, because their counters had no series before the first event; since #178 the counters start at 0, so re-run their fire tests after the next deploy. Emails arrived for the rules that fired.
 
 After the stack is stopped, wait at least 10 minutes and confirm that no rule fires.
 

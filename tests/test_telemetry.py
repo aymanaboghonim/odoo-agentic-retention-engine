@@ -16,6 +16,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Literal, cast
 
 import pytest
@@ -717,7 +718,7 @@ def test_daily_export_cap_stops_export_and_counts_drops() -> None:
         drops = dict(
             (labels["aorte.signal"], value)
             for labels, value in cap.metrics()["aorte.telemetry.dropped"]
-            if labels.get("aorte.reason") == "daily_cap"
+            if labels.get("aorte.reason") == "daily_cap" and value  # #178: primed series are 0
         )
         assert drops == {"span": 1, "log": 1}
         now[0] += timedelta(hours=2)  # next UTC day
@@ -847,3 +848,103 @@ def test_run_spans_carry_the_padded_trace_id_for_the_langfuse_link() -> None:
 def test_every_process_reports_up_for_peer_presence(capture: Capture) -> None:
     """#163: a running process reports aorte.process.up=1; the alert reads absence as stopped."""
     assert capture.metrics()["aorte.process.up"] == [({}, 1.0)]
+
+
+# --- #178, OBS-23: counters start at 0 ------------------------------------------------------
+
+
+def test_counters_start_at_zero_before_first_event(capture: Capture) -> None:
+    """OBS-23: every primed series exists at 0 before its first event, so `increase()` sees
+    the first event and a rule on an unseen label value has data (found live in #133)."""
+    found = capture.metrics()
+    for name, label_sets in telemetry.PRIMED.items():
+        points = {tuple(sorted(labels.items())): value for labels, value in found[name]}
+        for labels in label_sets:
+            assert points[tuple(sorted(labels.items()))] == 0, (name, labels)
+    unverified = {"aorte.resolution": "unverified"}
+    assert (unverified, 0.0) in found["aorte.reconcile.resolutions"]
+    assert ({"aorte.signal": "log", "aorte.reason": "daily_cap"}, 0.0) in found[
+        "aorte.telemetry.dropped"
+    ]
+    # The first real event then counts from 0.
+    telemetry.count("aorte.reconcile.resolutions", 1, unverified)
+    assert (unverified, 1.0) in capture.metrics()["aorte.reconcile.resolutions"]
+    # LLM series: primed by the entry points for their model (telemetry stays a leaf).
+    assert "aorte.llm.cost_usd" not in found
+    telemetry.prime_llm("gpt-6-luna")
+    llm = capture.metrics()
+    assert ({"gen_ai.request.model": "gpt-6-luna"}, 0.0) in llm["aorte.llm.cost_usd"]
+    assert {tuple(sorted(labels.items())) for labels, _ in llm["aorte.llm.tokens"]} == {
+        (("gen_ai.request.model", "gpt-6-luna"), ("gen_ai.token.type", kind))
+        for kind in ("input", "output")
+    }
+    # Only closed-set labels are primed (OBS-8): no run, cart, or customer ID.
+    for series in llm.values():
+        for attributes, _ in series:
+            assert not {"aorte.run_id", "run_id", "customer_id"} & set(attributes)
+
+
+def test_entry_points_prime_the_llm_series() -> None:
+    root = Path(__file__).resolve().parents[1] / "src" / "engine"
+    for module in ("full_stack_worker.py", "erp_cli.py"):
+        text = (root / module).read_text(encoding="utf-8")
+        assert "telemetry.prime_llm(MODEL)" in text, module
+        assert text.index("configure_from_env(") < text.index("telemetry.prime_llm(MODEL)")
+
+
+def test_disabled_telemetry_primes_nothing() -> None:
+    handle = telemetry.configure(
+        telemetry.TelemetrySettings(enabled=False), service_name="aorte-test"
+    )
+    try:
+        telemetry.prime_llm("gpt-6-luna")  # a no-op without a metric reader; never raises
+    finally:
+        handle.shutdown()
+
+
+def test_primed_zeros_are_exported_at_start() -> None:
+    """OBS-23: a process shorter than one export interval still sends 0 first (#178)."""
+    from opentelemetry.sdk.metrics.export import (
+        MetricExporter,
+        MetricExportResult,
+        MetricsData,
+        PeriodicExportingMetricReader,
+    )
+
+    class Recording(MetricExporter):
+        def __init__(self) -> None:
+            super().__init__(preferred_temporality={})
+            self.batches: list[MetricsData] = []
+
+        def export(
+            self, metrics_data: MetricsData, timeout_millis: float = 10_000, **_: Any
+        ) -> MetricExportResult:
+            self.batches.append(metrics_data)
+            return MetricExportResult.SUCCESS
+
+        def force_flush(self, timeout_millis: float = 10_000) -> bool:
+            return True
+
+        def shutdown(self, timeout_millis: float = 30_000, **_: Any) -> None:
+            return None
+
+    exporter = Recording()
+    reader = PeriodicExportingMetricReader(exporter, export_interval_millis=3_600_000)
+    handle = telemetry.configure(ENABLED, service_name="aorte-test", metric_reader=reader)
+    try:
+        assert exporter.batches, "the 0 samples must be exported at start, not at exit"
+        names = {
+            (
+                metric.name,
+                tuple(sorted((point.attributes or {}).items())),
+                getattr(point, "value", None),
+            )
+            for resource in exporter.batches[0].resource_metrics
+            for scope in resource.scope_metrics
+            for metric in scope.metrics
+            if metric.name == "aorte.reconcile.resolutions"
+            for point in metric.data.data_points
+        }
+        assert ("aorte.reconcile.resolutions", (("aorte.resolution", "unverified"),), 0) in names
+    finally:
+        handle.shutdown()
