@@ -624,7 +624,19 @@ def test_resolution_is_audited_and_counted(db: sa.Engine, created: list[uuid.UUI
                             counted[str(dict(point.attributes or {})["aorte.resolution"])] = (
                                 point.value
                             )
-        assert counted == {"message_not_sent": 1, "coupon_deactivated": 1}
+        # #178: the other resolutions are primed at 0 (OBS-23); only these two happened.
+        assert {k: v for k, v in counted.items() if v} == {
+            "message_not_sent": 1,
+            "coupon_deactivated": 1,
+        }
+        assert set(counted) == {
+            "completed",
+            "message_not_sent",
+            "coupon_not_created",
+            "unverified",
+            "decision_rejected",
+            "coupon_deactivated",
+        }
     finally:
         handle.shutdown()
 

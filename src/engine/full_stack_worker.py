@@ -20,6 +20,7 @@ from engine.config import EngineConfig
 from engine.db import RunRepository, create_engine
 from engine.odoo import JsonTwoClient, OdooReader, OdooSettings
 from engine.privacy import CONSENT_CHANNELS, ConsentChannel, PrivacySettings
+from engine.proposal_provider import MODEL
 from engine.reconcile import ReconcileSettings, StageSettings
 from engine.reconcile_evidence import (
     TIMEOUT_SECONDS,
@@ -162,6 +163,7 @@ def main(argv: list[str] | None = None) -> None:
     reconcile = ReconcileSettings.from_env(os.environ)  # #131: required, fail closed
     stage_settings = StageSettings.from_env(os.environ)  # #132: RECONCILE_STAGE required
     tel = telemetry.configure_from_env(os.environ, service_name="aorte-worker")  # OBS-6
+    telemetry.prime_llm(MODEL)  # #178: LLM series at 0 before the first call
     reader = OdooReader(settings.odoo_url)
     if settings.scan_mode == "erp":
         reader.verify_readonly_role()

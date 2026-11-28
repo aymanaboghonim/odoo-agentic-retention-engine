@@ -48,6 +48,7 @@ from engine.odoo import (
 from engine.policy import Gate, GateConfig, Outcome, as_dict
 from engine.privacy import AllowlistGuard, PiiTokenizer, PrivacySettings, consent_channel
 from engine.proposal import approval_ttl_from_env
+from engine.proposal_provider import MODEL
 from engine.runs import RunState
 from engine.runtime_state import EngineHalted, RuntimeGuard, RuntimeStateRepository
 
@@ -386,6 +387,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     source = os.environ if env is None else env
     try:
         tel = telemetry.configure_from_env(source, service_name="aorte-operator")  # OBS-6
+        telemetry.prime_llm(MODEL)  # #178: LLM series at 0 before the first call
     except ValueError as error:
         print(f"stage=preflight status=failed reason={error}", file=sys.stderr, flush=True)
         return 1
