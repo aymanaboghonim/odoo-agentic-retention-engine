@@ -50,16 +50,18 @@ Then open the dashboard (last hour), find the check in "Export checks", and clic
 
 ## Alerts
 
-Six rules in `alerts.tf` email the owner (contact point `aorte-owner-email`). They stay quiet while the stack is stopped (OBS-19): no data is OK, and "worker missing" needs the approval API or Alloy's host metrics to be reporting (ADR-0033).
+Eight rules in `alerts.tf` (six engine rules, two billing rules from #130) email the owner (contact point `aorte-owner-email`). They stay quiet while the stack is stopped (OBS-19): no data is OK, and "worker missing" needs the approval API or Alloy's host metrics to be reporting (ADR-0033).
 
 Fire tests (in the #133 session, stack running, deployed from `main`):
 
 | Rule | How to trigger | Then |
 | :-- | :-- | :-- |
 | Worker reports no data while the API or host runs | on the host over SSM: `docker pause <worker container>` (a pause is not an exit, so the restart policy does not act) | `docker unpause`; it resolves |
-| Worker scan is stale | on the host: `docker pause <odoo-db container>` for 4 minutes (scans fail, the worker keeps reporting) | `docker unpause` |
+| Worker scan is stale | **Not** by pausing `odoo-db`: it is essential with a health check, so ECS replaces the whole task about 2 minutes later, before the rule can fire (#133, `F-099`). To test next time: on the host, drop only the worker's traffic to `odoo-db` for 5 minutes (`iptables -I DOCKER-USER -s <worker IP> -d <odoo-db IP> -j DROP`; the health check runs inside `odoo-db` and is not affected) | delete the rule (`iptables -D ...`) |
 | Runtime state is not active | admin API: set `fallback_fixed_rule` with a reason | set `active` again |
 | Held effects above 0, telemetry dropped at the daily cap, held run closed unverified (#132) | `alert_test_mode = true` in `terraform.tfvars`, plan and apply | set it back to `false`, plan and apply |
+
+Results of 2026-11-28 (#133, [report](../../evals/aws-mvp/results/2026-11-28-tier2-close/README.md)): "Worker reports no data" fired about 11 minutes after the pause (5 minutes `for` plus about 5 minutes until the paused worker's last samples go stale); "Runtime state is not active" fired about 2 minutes after the change; "Held effects above 0" fired for real held runs and in test mode. "Held run closed unverified" and "Telemetry dropped at the daily cap" cannot fire, even in test mode, until their counters start at 0 for every label value (#178). Emails arrived for the rules that fired.
 
 After the stack is stopped, wait at least 10 minutes and confirm that no rule fires.
 

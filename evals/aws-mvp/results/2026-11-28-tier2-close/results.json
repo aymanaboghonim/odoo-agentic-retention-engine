@@ -1,0 +1,119 @@
+{
+  "meta": {
+    "issue": 133,
+    "date": "2026-11-28",
+    "commit": "a6854ac",
+    "core_revision": 17,
+    "terraform": {
+      "mvp": "58750e11c33a",
+      "grafana_test_on": "8a0059c9e336",
+      "grafana_test_off": "39e47ce14f7d"
+    },
+    "deploy_run": 46150625665,
+    "start_seconds": 487,
+    "stopped_utc": "18:18:22",
+    "running_hours": 4.5
+  },
+  "smoke": {
+    "SM-1": "pass",
+    "SM-2": "pass",
+    "SM-3": "pass",
+    "SM-4": "pass",
+    "SM-5": "pass",
+    "SM-6": "pass",
+    "first_try": "timeout (#179)"
+  },
+  "metrics": {
+    "host": "ok",
+    "containers": 8,
+    "pg_up": {
+      "engine-db": 1,
+      "odoo-db": 1
+    },
+    "apm_histogram": "ok",
+    "peak_mib": {
+      "operator": 2133.3,
+      "odoo": 157.9,
+      "approval-api": 111.5,
+      "alloy": 87.7,
+      "worker": 78.0,
+      "odoo-db": 75.7,
+      "engine-db": 61.0,
+      "mailpit": 23.9
+    },
+    "host_mem_available_min_mib": 1264
+  },
+  "restart_policy": {
+    "worker_kill": "restarted in place ~1 s, same task",
+    "aorte_container_restarts_worker": 1,
+    "docker_restart_count": 0,
+    "depends_on_rechecked": false
+  },
+  "health_check_failure": {
+    "container": "odoo-db",
+    "action": "task replaced",
+    "seconds_to_stop": 130,
+    "stop_reason": "Task failed container health checks"
+  },
+  "reconcile": {
+    "run_B": {
+      "id": "aced63ba",
+      "resolution": "message_not_sent",
+      "actor": "reconciler",
+      "basis": "evidence",
+      "evidence": "absent"
+    },
+    "run_C": {
+      "id": "55723910",
+      "resolution": "message_not_sent",
+      "actor": "admin (Cognito subject)",
+      "basis": "attestation",
+      "evidence": "absent",
+      "decision": "applied"
+    },
+    "viewer_resolve": "403, audited",
+    "resent": 0,
+    "run_A": "refused at execute: cart no longer abandoned",
+    "coupon_deactivation": "not exercised (#177)"
+  },
+  "langfuse_link": {
+    "grafana_llm_spans": 2,
+    "langfuse_generations": 0,
+    "issue": 180
+  },
+  "alerts": {
+    "held_effects": "fired (real), email",
+    "worker_missing": "fired, email",
+    "runtime_not_active": "fired",
+    "test_mode_held_effects": "fired",
+    "held_run_unverified": "could not fire (#178)",
+    "telemetry_cap": "could not fire (#178)",
+    "scan_stale": "not fired (task replaced first)",
+    "after_stop": "all 8 inactive at 18:30"
+  },
+  "free_tier": {
+    "grafana_active_series_total": 313,
+    "grafana_active_series_aws_mvp": 98,
+    "spans_4_5h": {
+      "aorte-worker": 3834,
+      "aorte-approval-api": 777,
+      "aorte-operator": 392
+    },
+    "langfuse_observations_aws_mvp": "under 10",
+    "dropped": {
+      "filtered_attribute": 60,
+      "daily_cap": 0
+    }
+  },
+  "cost_usd_estimate": {
+    "instance": 0.17,
+    "llm": "under 0.01",
+    "stopped_per_month": 2.65
+  },
+  "issues": [
+    177,
+    178,
+    179,
+    180
+  ]
+}
