@@ -210,6 +210,7 @@ Code: [telemetry.py](../../src/engine/telemetry.py) (allowlists, validators, saf
   - The job checks the day before yesterday (`LAG_DAYS = 2`).
   - Drift is one-sided (BR-2).
   - The rule "Provider billing job missing" (`absent_over_time(aorte_billing_known[50h])`) covers a dropped schedule. Every rule's no-data state stays OK.
+  - Applied 2026-11-29, no drift: Grafana plan `5371d3cccca5`, an in-place update of the rule group; 9 rules, and the later rules move slots because Terraform orders them by key. Read back: the three billing rules are `inactive`, health `ok`.
   - The estimate prices all input at the full `F-005` rate and never reads cached tokens, so it is an upper bound. Prompts over 272K tokens, the one case where the price goes up, cannot happen (input limit 4,000).
 
 ## Open questions
