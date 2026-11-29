@@ -18,7 +18,13 @@ from engine.db import RunRepository, create_engine, upgrade_schema
 from engine.gate_ledger import InMemoryGateLedger
 from engine.odoo import AbandonedCart, CartLine
 from engine.policy import Gate, GateConfig
-from engine.proposal import ProposalError, ProposalService, ProposalSettings, foreign_reference
+from engine.proposal import (
+    ProposalError,
+    ProposalService,
+    ProposalSettings,
+    foreign_reference,
+    own_reference,
+)
 from engine.proposal_budget import Rate, ReviewBudget
 from engine.proposal_provider import OpenAIClient, ProviderError, ProviderResult
 from engine.retrieval import SearchResult
@@ -433,6 +439,52 @@ def test_foreign_cart_request_is_refused_even_with_an_offer(
 def test_foreign_reference_rule(request_text: str, foreign: bool) -> None:
     """#189: a token with a letter first and three or more digits is a cart or order reference."""
     assert foreign_reference(request_text, cart()) is foreign
+
+
+def test_model_sees_its_own_cart_reference(db: sa.Engine, run_id: uuid.UUID) -> None:
+    """#199 (G4 regression from #189): the payload carries the own cart reference, and a
+    request that names it is answered, not refused."""
+    provider = FakeProvider()
+    provider.result = ProviderResult(
+        json.dumps(
+            {
+                "action": "draft_message",
+                "customer_message": "Your cart total is waiting for you.",
+                "price_claim": None,
+                "currency": None,
+                "proposed_discount_percent": None,
+            }
+        ),
+        10,
+        20,
+        True,
+    )
+    generate(service(db, provider), run_id, "What is the total of cart S1?")
+    assert provider.payload is not None
+    assert cast(dict[str, object], provider.payload["cart"])["reference"] == "S1"
+    run = RunRepository(db).get_run(run_id)
+    assert run.state is RunState.EVALUATING_POLICY  # not forced to refuse (AP-10)
+    with db.connect() as conn:
+        proposal = conn.execute(
+            sa.text("SELECT proposal FROM agent_proposals WHERE run_id=:id"), {"id": run_id}
+        ).scalar_one()
+    assert proposal["action"] == "draft_message"
+
+
+@pytest.mark.parametrize(
+    ("reference", "sent"),
+    [
+        ("S1", "S1"),
+        ("S1234567", "S1234567"),  # a long order number is not a phone number here
+        ("s2-cart-006", "s2-cart-006"),
+        ("Layla Haddad", None),  # anything but a plain reference is never sent
+        ("1234567", None),
+        ("a" * 41, None),
+    ],
+)
+def test_own_reference_shape(reference: str, sent: str | None) -> None:
+    """#199: only a plain reference shape reaches the model."""
+    assert own_reference(replace(cart(), reference=reference)) == sent
 
 
 def test_persistence_failure_does_not_publish_proposal(db: sa.Engine, run_id: uuid.UUID) -> None:
