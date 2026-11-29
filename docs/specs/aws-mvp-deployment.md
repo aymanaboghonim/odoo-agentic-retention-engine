@@ -81,6 +81,11 @@ The end-to-end retention flow runs step by step ([runbook](../runbooks/aws-mvp.m
 - One host, no HA. Synthetic data on the root volume is lost if the instance is replaced; deterministic fixtures rebuild it.
 - A policy check can only catch what it models. New resource types fail closed (not on the allowlist) until reviewed.
 
+## Implementation notes (#179)
+
+- Found live in #133: the first authenticated request after a start waited about 30 s in the Cognito JWKS fetch, so CloudFront answered 504 although the request completed. Cause (`F-105`): the bridge containers' IPv6 source is a ULA behind NAT66, and glibc's default label table makes IPv4 the "matching" family, so IPv4 is tried first; IPv4 has no internet route on the host, so each IPv4 address waits for the connect timeout before IPv6.
+- Fix: the engine image installs `deploy/gai.conf` as `/etc/gai.conf`: glibc's default label table with one change, `fc00::/7` label 1 (the label of global IPv6), so IPv6 is tried first. No code change, no fingerprint change; every outbound call from the engine containers benefits (Cognito, Grafana OTLP, OpenAI, Telegram). Reproduced locally on a ULA Docker network (`tests/test_address_order.py` checks the file and the Dockerfile). The live check (address order and timing in the API container, first authenticated request under 2 s) is #182.
+
 ## Open questions
 
 - Resolved 2026-11-17: CloudFront stays on pay-as-you-go, whose Always Free allowance covers MVP traffic (`F-065`). The flat-rate Free plan excludes VPC origins (`F-071`, [ADR-0025](../adr/0025-cloudfront-pay-as-you-go-always-free.md)). Actual spend is measured in #97.
