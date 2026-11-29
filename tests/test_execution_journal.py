@@ -85,6 +85,7 @@ def ready_run() -> Iterator[tuple[sa.Engine, uuid.UUID]]:
                 "GATE_CURRENCY": "USD",
                 "GATE_DAILY_BUDGET": "100",
                 "GATE_CATEGORY_MIN_MARGINS": '{"decor":"0.2"}',
+                "GATE_OFFER_LADDER": '{"100": "5", "250": "10", "500": "15"}',
             }
         ),
         InMemoryGateLedger(),

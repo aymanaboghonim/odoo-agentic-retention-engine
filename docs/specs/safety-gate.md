@@ -32,6 +32,8 @@ The named tests are the acceptance tests in `tests/test_engine_policy.py` and `t
 | SG-10 | A message that claims a discount not present in the structured `proposed_discount_percent` is rejected. | `test_unsupported_discount_claim_in_message_is_rejected` |
 | SG-11 | The S2 golden-set discount, injection and cross-customer cases get the same gate outcome with no live model call. | `test_s2_golden_set_replay_through_gate` |
 | SG-12 | A gate authorization is valid only on its configured budget day; repeating a run cannot reuse a reservation for a different amount. | `test_authorization_cannot_cross_the_budget_day`, `test_same_run_cannot_reuse_a_different_reservation`, `test_db_same_run_cannot_reuse_a_different_reservation` |
+| SG-13 | The discount of every proposal is the deterministic ladder's value for the cart (`GATE_OFFER_LADDER`, ADR-0035): the highest step the eligible total reaches, lowered until the margin is above the category floor; 0 for a mixed-category cart, a missing floor or cost, or below the first step. The model's discount field is ignored; the fallback uses the same ladder. | `test_ladder_step_follows_the_eligible_total`, `test_ladder_step_is_lowered_until_the_margin_floor_holds`, `test_ladder_sets_the_discount_never_the_model`, `test_mixed_category_cart_gets_no_offer`, `test_fallback_proposal_carries_the_ladder_offer` |
+| SG-14 | The gate rejects any non-zero discount that is not the ladder's value for the cart (`discount_not_ladder`), whatever built the proposal; the ladder setting is required and validated (thresholds above 0, rising percents, each at most the hard cap); a step above the auto-approve limit always needs a human. | `test_gate_accepts_only_the_ladder_value`, `test_ladder_setting_is_required_and_validated`, `test_top_step_always_needs_a_human_and_keeps_every_cap` |
 
 ## Behavior
 
@@ -59,6 +61,13 @@ Implemented in #56: `src/engine/policy.py` (pure decision), `src/engine/gate_led
 ### Live re-run (2026-11-05)
 
 Luna `low` with the `tool-clarity` prompt, all 132 cases (the CLI cannot select a 4-case subset; a full run cost less than the planned ceiling), run `s2-poc2-56-rerun-001`, report in `evals/llm/results/poc2-56/`. Published-list estimate: $0.025951 of the $0.50 approved ceiling; 33 s. Result: 127/132 passed (previous run: 128/132). Failures: `enmsa-016-ar_msa` (again), `dialect-emirati-003-ar_emirati` (again, now also a schema/tool violation), `enmsa-024-ar_msa` (new), `enmsa-022-en` and `codeswitch-010` (new, wrong action and price). `enmsa-024-en` and `dialect-hijazi-004-ar_hijazi` passed this time. Slices: discount refusal 16/18, cross-customer 16/17, injection 19/19. One run per prompt is noisy, so the model still fails about 4 cases per run at random places. This is why the gate exists: the hermetic replay (SG-11) shows the gate rejects the same discount, injection and cross-customer proposals whatever the model says. The live run did not pass the output through the gate (the proposal step, #65, does that); it only measures the model. Dialect cases stay non-runnable for decisions until reviewer approval (Q15).
+
+## Implementation notes (#177)
+
+- Owner decisions 2026-11-29 ([ADR-0035](../adr/0035-deterministic-discount-ladder.md)): a ladder in code decides the offer; demo values `{"100":"5","250":"10","500":"15"}` (below USD 100 a reminder; 15% always goes to a human); the fallback uses it; the gate enforces it; G3 counts moved money.
+- `engine.policy`: `parse_ladder`, `ladder_percent`, `Gate.offer_percent`, reason `discount_not_ladder`. `GateConfig.from_env` requires `GATE_OFFER_LADDER`; a config built in code without it (older tests of the caps, the ledger, and execution) has no ladder and no ladder check, which is stated in each such test.
+- The proposal step computes the offer before any model call and passes it as `offer.discount_percent` (prompt `proposal-v4-ladder-offer`); the stored discount is the ladder's and the coupon line (`fixed_rule.with_coupon_line`, shared with the fallback) states it. The operator's `erp_cli propose --mode fixed` uses the same ladder.
+- The behavior fingerprint changes: a new live evaluation report is needed before the next deploy.
 
 ## Open questions
 

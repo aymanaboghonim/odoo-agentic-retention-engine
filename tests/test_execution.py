@@ -54,9 +54,11 @@ def _gate() -> Gate:
             "GATE_CURRENCY": "USD",
             "GATE_DAILY_BUDGET": "100",
             "GATE_CATEGORY_MIN_MARGINS": '{"decor":"0.2"}',
+            "GATE_OFFER_LADDER": '{"100": "5", "250": "10", "500": "15"}',
         }
     )
-    return Gate(config, InMemoryGateLedger())
+    # Execution in isolation: the ladder is removed (#177; tested in test_discount_ladder.py).
+    return Gate(replace(config, offer_ladder=None), InMemoryGateLedger())
 
 
 def _cart() -> AbandonedCart:

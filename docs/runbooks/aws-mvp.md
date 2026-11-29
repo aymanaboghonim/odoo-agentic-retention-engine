@@ -145,6 +145,7 @@ Owner decisions (2026-11-17): the model comes through the S3 backups bucket; cha
     | `PRIVACY_RETENTION_DAYS` | `30` |
     | `GATE_TIMEZONE`, `GATE_CURRENCY`, `GATE_DAILY_BUDGET` | `Asia/Riyadh`, `USD`, `450` |
     | `GATE_CATEGORY_MIN_MARGINS` | `{"Furniture / Office":"0.2"}` |
+    | `GATE_OFFER_LADDER` (#177, ADR-0035: the discount offer by cart total; 15% always needs a human) | `{"100":"5","250":"10","500":"15"}` |
     | `propose` only: `PROPOSAL_ERP_MODE`, `PROPOSAL_BUDGET_USD`, `PROPOSAL_REVIEW_BUDGET_USD` | `YES`, `0.50`, `0.50` |
     | `propose` only: `PROPOSAL_INPUT_TOKEN_LIMIT`, `PROPOSAL_OUTPUT_TOKEN_LIMIT`, `PROPOSAL_REVIEW_ID` | `4000`, `8192`, a review id |
 

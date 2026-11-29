@@ -44,6 +44,7 @@ from engine.odoo import (
     OdooReader,
     OdooSettings,
     cart_snapshot,
+    cart_to_proposal_inputs,
 )
 from engine.policy import Gate, GateConfig, Outcome, as_dict
 from engine.privacy import AllowlistGuard, PiiTokenizer, PrivacySettings, consent_channel
@@ -204,13 +205,16 @@ def _fixed_proposal(
     if "{{PII_NAME_1}}" not in tokenizer.issued():
         repo.fail(run_id, reason="fixed_proposal_requires_name", actor="erp-operator")
         raise ValueError("fixed ERP proposal requires a customer name in Odoo")
+    gate = live.gate()
+    total, cost = cart_to_proposal_inputs(cart)
     offer = build_fixed_offer(
         run_id,
         cart,
         "en" if language == "en" else "ar",
         message=FIXED_MESSAGES[language],
+        # #177, ADR-0035: the ladder's offer (single category checked above); the gate re-checks.
+        discount_percent=gate.offer_percent(total, cost, cart.lines[0].category),
     )
-    gate = live.gate()
     decision = gate.evaluate(offer, now=datetime.now(UTC))
     record = json.loads(json.dumps(asdict(offer), default=str))
     record.update(

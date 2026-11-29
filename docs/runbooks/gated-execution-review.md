@@ -22,8 +22,8 @@ provider environment in that terminal. Do not copy it into the workspace
 Set these in the current terminal without committing or printing secrets:
 
 - Local `ENGINE_DATABASE_URL`; initialize the engine migrations first.
-- `GATE_TIMEZONE`, `GATE_CURRENCY`, `GATE_DAILY_BUDGET`, and
-  `GATE_CATEGORY_MIN_MARGINS`.
+- `GATE_TIMEZONE`, `GATE_CURRENCY`, `GATE_DAILY_BUDGET`,
+  `GATE_CATEGORY_MIN_MARGINS`, and `GATE_OFFER_LADDER` (#177, ADR-0035).
 - `ODOO_URL`, `ODOO_DB_NAME`, `ODOO_API_KEY`, and
   `ODOO_READONLY_DATABASE_URL`; Odoo must be the isolated local development
   instance.

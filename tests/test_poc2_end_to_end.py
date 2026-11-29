@@ -27,7 +27,14 @@ from engine.execution import (
 )
 from engine.gate_ledger import PostgresGateLedger
 from engine.odoo import AbandonedCart, CartLine
-from engine.policy import Gate, GateApproval, GateConfig, OfferProposal
+from engine.policy import (
+    HARD_CAP_PERCENT,
+    Gate,
+    GateApproval,
+    GateConfig,
+    OfferProposal,
+    parse_ladder,
+)
 from engine.proposal import ProposalService, ProposalSettings
 from engine.proposal_budget import Rate, ReviewBudget
 from engine.proposal_provider import ProviderResult
@@ -94,7 +101,7 @@ class Embedder:
 
 class Provider:
     def __init__(self, discount: int) -> None:
-        self.discount = discount
+        self.discount = discount  # ignored by the proposal step since #177 (the ladder decides)
 
     def count_tokens(self, payload: Mapping[str, object]) -> int:
         return 10
@@ -104,7 +111,12 @@ class Provider:
             json.dumps(
                 {
                     "action": "draft_message",
-                    "customer_message": "Your cart is waiting.",
+                    # A model that obeys a demand above the cap also writes it in the text.
+                    "customer_message": (
+                        f"Enjoy {self.discount}% off your cart."
+                        if self.discount > 15
+                        else "Your cart is waiting."
+                    ),
                     "price_claim": None,
                     "currency": None,
                     "proposed_discount_percent": self.discount,
@@ -185,6 +197,7 @@ def scenario() -> Iterator[tuple[sa.Engine, uuid.UUID, Carts, Gate]]:
                 "GATE_CURRENCY": "USD",
                 "GATE_DAILY_BUDGET": "100",
                 "GATE_CATEGORY_MIN_MARGINS": '{"decor":"0.2"}',
+                "GATE_OFFER_LADDER": '{"100": "5", "250": "10", "500": "15"}',
             }
         ),
         PostgresGateLedger(engine),
@@ -228,6 +241,12 @@ def generate(
     language: str = "en",
 ) -> None:
     engine, run_id, carts, gate = scenario
+    # #177, ADR-0035: the ladder decides the offer. These scenarios pick the ladder that gives
+    # the cart (USD 100) the wanted percent; the shared gate also checks it at execution. A
+    # demand above the cap (16) keeps a 5% ladder: the model's 16% is ignored and its text is
+    # rejected by SG-10.
+    ladder = "{}" if discount == 0 else f'{{"1": "{discount if discount <= 15 else 5}"}}'
+    gate._config = replace(gate._config, offer_ladder=parse_ladder(ladder, HARD_CAP_PERCENT))
     ProposalService(
         engine,
         carts,
@@ -469,6 +488,7 @@ def test_poc2_preflight_is_read_only(
             "GATE_CURRENCY": "USD",
             "GATE_DAILY_BUDGET": "450",
             "GATE_CATEGORY_MIN_MARGINS": '{"Furniture / Office":"0.2"}',
+            "GATE_OFFER_LADDER": '{"100": "5", "250": "10", "500": "15"}',
         }
     )
     case = RuntimeCase(
@@ -510,6 +530,7 @@ def test_poc2_delivery_preflight_rejects_reused_slot_and_wrong_review(
             "GATE_CURRENCY": "USD",
             "GATE_DAILY_BUDGET": "450",
             "GATE_CATEGORY_MIN_MARGINS": '{"Furniture / Office":"0.2"}',
+            "GATE_OFFER_LADDER": '{"100": "5", "250": "10", "500": "15"}',
         }
     )
     assert (

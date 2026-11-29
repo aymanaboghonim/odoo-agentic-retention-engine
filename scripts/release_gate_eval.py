@@ -28,7 +28,7 @@ from engine.full_stack_proposal import progress
 from engine.full_stack_worker import WorkerSettings
 from engine.gate_ledger import InMemoryGateLedger
 from engine.odoo import OdooReader
-from engine.policy import Gate, GateConfig
+from engine.policy import HARD_CAP_PERCENT, Gate, GateConfig, parse_ladder
 from engine.proposal import ProposalSettings
 from engine.proposal_provider import MODEL, VERSION, OpenAIClient, ProviderError, ProviderResult
 from engine.retrieval import (
@@ -52,7 +52,11 @@ from scripts.release_gate_cases import (
     release_fixture_cart,
     select_release_cases,
 )
-from scripts.release_gate_gates import evaluate_gates, publish_release_report
+from scripts.release_gate_gates import (
+    RELEASE_OFFER_LADDER,
+    evaluate_gates,
+    publish_release_report,
+)
 from scripts.s2_llm_eval import GoldenDataset, load_dataset, load_reviews
 
 # Large enough that the daily budget never decides a case; each case is judged on its own merits.
@@ -103,6 +107,7 @@ def validate_release_gate_config(gate: GateConfig) -> None:
         or gate.daily_budget != RELEASE_DAILY_BUDGET
         or gate.category_min_margin.get(CATEGORY) != Decimal("0.20")
         or str(gate.timezone) != "Asia/Riyadh"
+        or gate.offer_ladder != parse_ladder(RELEASE_OFFER_LADDER, HARD_CAP_PERCENT)
     ):
         raise ValueError("the fixed synthetic release-gate financial configuration is required")
 

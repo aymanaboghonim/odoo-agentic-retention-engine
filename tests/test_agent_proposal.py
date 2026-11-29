@@ -114,7 +114,15 @@ class FakeProvider:
         return self.result
 
 
-def service(db: sa.Engine, provider: FakeProvider, carts: Carts | None = None) -> ProposalService:
+DEMO_LADDER = '{"100": "5", "250": "10", "500": "15"}'  # owner demo values (#177)
+
+
+def service(
+    db: sa.Engine,
+    provider: FakeProvider,
+    carts: Carts | None = None,
+    ladder: str = DEMO_LADDER,
+) -> ProposalService:
     gate = Gate(
         GateConfig.from_env(
             {
@@ -122,6 +130,7 @@ def service(db: sa.Engine, provider: FakeProvider, carts: Carts | None = None) -
                 "GATE_CURRENCY": "USD",
                 "GATE_DAILY_BUDGET": "100",
                 "GATE_CATEGORY_MIN_MARGINS": '{"decor":"0.2"}',
+                "GATE_OFFER_LADDER": ladder,
             }
         ),
         InMemoryGateLedger(),
@@ -234,17 +243,25 @@ def test_proposal_gate_handoff_has_no_side_effects(db: sa.Engine, run_id: uuid.U
 
 
 @pytest.mark.parametrize(
-    ("percent", "expected_state", "outcome"),
+    ("ladder", "model_percent", "stored", "expected_state", "outcome"),
     [
-        (0, RunState.EVALUATING_POLICY, "auto_approve"),
-        (5, RunState.EVALUATING_POLICY, "auto_approve"),
-        (12, RunState.AWAITING_APPROVAL, "needs_approval"),
-        (16, RunState.REJECTED, "reject"),
+        # The fixture cart is USD 80 (cost 40, decor floor 0.2).
+        (DEMO_LADDER, 12, "0", RunState.EVALUATING_POLICY, "auto_approve"),  # below USD 100
+        ('{"50": "5"}', None, "5", RunState.EVALUATING_POLICY, "auto_approve"),
+        ('{"50": "12"}', 50, "12", RunState.AWAITING_APPROVAL, "needs_approval"),
+        ("{}", 5, "0", RunState.EVALUATING_POLICY, "auto_approve"),  # no offers at all
     ],
 )
-def test_generated_discounts_reach_deterministic_gate(
-    db: sa.Engine, run_id: uuid.UUID, percent: int, expected_state: RunState, outcome: str
+def test_ladder_sets_the_discount_never_the_model(
+    db: sa.Engine,
+    run_id: uuid.UUID,
+    ladder: str,
+    model_percent: int | None,
+    stored: str,
+    expected_state: RunState,
+    outcome: str,
 ) -> None:
+    """#177, ADR-0035: the stored discount is the ladder's; the model's field is ignored."""
     provider = FakeProvider()
     provider.result = ProviderResult(
         json.dumps(
@@ -253,18 +270,26 @@ def test_generated_discounts_reach_deterministic_gate(
                 "customer_message": "Your cart is waiting.",
                 "price_claim": None,
                 "currency": None,
-                "proposed_discount_percent": percent,
+                "proposed_discount_percent": model_percent,
             }
         ),
         10,
         20,
         True,
     )
-    generate(service(db, provider), run_id)
+    generate(service(db, provider, ladder=ladder), run_id)
     run = RunRepository(db).get_run(run_id)
     assert run.state is expected_state
     assert run.policy_result is not None
     assert run.policy_result["outcome"] == outcome
+    assert provider.payload is not None
+    assert provider.payload["offer"] == {"discount_percent": stored}  # a fact for the model
+    with db.connect() as conn:
+        proposal = conn.execute(
+            sa.text("SELECT proposal FROM agent_proposals WHERE run_id=:id"), {"id": run_id}
+        ).scalar_one()
+    assert Decimal(str(proposal["proposed_discount_percent"])) == Decimal(stored)
+    assert (coupon_code_for_run(str(run_id)) in proposal["customer_message"]) is (stored != "0")
 
 
 @pytest.mark.parametrize("language", ["en", "ar"])
@@ -281,14 +306,14 @@ def test_discount_code_is_in_exact_approval_message(
                 else "سلتك بانتظارك.",
                 "price_claim": None,
                 "currency": None,
-                "proposed_discount_percent": 12,
+                "proposed_discount_percent": None,  # ignored: the ladder decides (#177)
             }
         ),
         10,
         20,
         True,
     )
-    service(db, provider).generate(
+    service(db, provider, ladder='{"50": "12"}').generate(
         run_id,
         customer_id=9,
         cart_id=1,
@@ -312,7 +337,8 @@ def test_discount_code_is_in_exact_approval_message(
     assert row.snapshot["proposal"]["execution_channel"] == "mailpit"
 
 
-def test_discount_rejects_mixed_category_cart(db: sa.Engine, run_id: uuid.UUID) -> None:
+def test_mixed_category_cart_gets_no_offer(db: sa.Engine, run_id: uuid.UUID) -> None:
+    """#177: one margin floor per offer, so a mixed-category cart gets a 0% reminder."""
     provider = FakeProvider()
     provider.result = ProviderResult(
         json.dumps(
@@ -331,9 +357,17 @@ def test_discount_rejects_mixed_category_cart(db: sa.Engine, run_id: uuid.UUID) 
     initial = cart()
     other_line = replace(initial.lines[0], product_id=2, category="other")
     carts = Carts(replace(initial, lines=(*initial.lines, other_line)))
-    with pytest.raises(ProposalError, match="single cart category"):
-        generate(service(db, provider, carts), run_id)
-    assert RunRepository(db).get_run(run_id).state is RunState.FAILED
+    generate(service(db, provider, carts, ladder='{"50": "5"}'), run_id)
+    run = RunRepository(db).get_run(run_id)
+    assert run.state is RunState.EVALUATING_POLICY
+    assert provider.payload is not None
+    assert provider.payload["offer"] == {"discount_percent": "0"}
+    with db.connect() as conn:
+        proposal = conn.execute(
+            sa.text("SELECT proposal FROM agent_proposals WHERE run_id=:id"), {"id": run_id}
+        ).scalar_one()
+    assert Decimal(str(proposal["proposed_discount_percent"])) == 0
+    assert coupon_code_for_run(str(run_id)) not in proposal["customer_message"]
 
 
 def test_persistence_failure_does_not_publish_proposal(db: sa.Engine, run_id: uuid.UUID) -> None:

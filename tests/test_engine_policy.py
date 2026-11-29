@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -25,11 +26,17 @@ ENV = {
     "GATE_CURRENCY": "USD",
     "GATE_DAILY_BUDGET": "100",
     "GATE_CATEGORY_MIN_MARGINS": '{"decor": "0.20"}',
+    "GATE_OFFER_LADDER": '{"100": "5", "250": "10", "500": "15"}',
 }
 
 
 def config(**overrides: str) -> GateConfig:
-    return GateConfig.from_env({**ENV, **overrides})
+    """The caps in isolation (SG-1..SG-12): the real settings with the ladder removed.
+
+    The ladder (#177, ADR-0035) and its interplay with the caps are tested in
+    tests/test_discount_ladder.py.
+    """
+    return replace(GateConfig.from_env({**ENV, **overrides}), offer_ladder=None)
 
 
 def proposal(percent: str | None = "5", **overrides: object) -> OfferProposal:
@@ -277,7 +284,9 @@ def test_execution_rechecks_gate_and_human_approval_cannot_override() -> None:
     executor = GatedExecutor(gate, fake, fake)
     p = proposal("12")
     approval = gate.issue_approval(p, now=NOW, human_approved=True)
-    tightened = Gate(config(GATE_HARD_CAP_PERCENT="11"), InMemoryGateLedger())
+    tightened = Gate(
+        config(GATE_HARD_CAP_PERCENT="11", GATE_OFFER_LADDER='{"100": "5"}'), InMemoryGateLedger()
+    )
     with pytest.raises(GateRejected):
         GatedExecutor(tightened, fake, fake).create_coupon(approval, p, now=NOW)
     assert executor.create_coupon(approval, p, now=NOW) == "coupon-1"

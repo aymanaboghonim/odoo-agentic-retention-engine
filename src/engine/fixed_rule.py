@@ -1,8 +1,9 @@
 """Zero-LLM deterministic fixed-rule proposal (#87, ADR-0022, spec EV-5 and KS-4).
 
-The fallback is a plain reminder with a 0% discount. It is built as an ordinary
-`OfferProposal` and goes through the same `Gate`, consent, allowlist, PII tokens, and
-approval path as a model proposal. A 0% offer cannot exceed any gate limit.
+The fallback is a fixed reminder that carries the discount ladder's offer (#177, ADR-0035;
+it was always 0% before). It is built as an ordinary `OfferProposal` and goes through the same
+`Gate`, consent, allowlist, PII tokens, and approval path as a model proposal; the gate
+re-checks the percent against the ladder. No LLM call.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Literal
 
+from engine.coupon_code import coupon_code_for_run
 from engine.odoo import AbandonedCart, cart_to_proposal_inputs
 from engine.policy import OfferProposal
 
@@ -25,15 +27,44 @@ FIXED_REMINDERS: Mapping[str, str] = {
 }
 
 
+def with_coupon_line(message: str, language: str, percent: Decimal, run_id: str) -> str:
+    """Append the coupon line for a discount above 0 (the code is derived from the run ID).
+
+    The same line for the model path and the fallback, so the percent the customer reads is
+    always the stored one (SG-10 re-checks it in the gate).
+    """
+    if percent <= 0:
+        return message
+    code = coupon_code_for_run(run_id)
+    shown = format(percent, "f")
+    footer = (
+        f"Coupon code for {shown}% discount: {code}"
+        if language == "en"
+        else f"رمز خصم {shown}%: {code}"
+    )
+    return f"{message}\n\n{footer}"
+
+
 def build_fixed_offer(
-    run_id: uuid.UUID, cart: AbandonedCart, language: Language, *, message: str | None = None
+    run_id: uuid.UUID,
+    cart: AbandonedCart,
+    language: Language,
+    *,
+    message: str | None = None,
+    discount_percent: Decimal = Decimal(0),
 ) -> OfferProposal:
-    """Build the fixed 0% reminder for a cart. `message` lets a caller use its own template."""
+    """Build the fixed reminder for a cart with the ladder's `discount_percent` (#177).
+
+    `message` lets a caller use its own template; the coupon line is added for a discount.
+    """
     if language not in FIXED_REMINDERS:
         raise ValueError("fixed reminders exist only for en and ar")
     if not cart.lines:
         raise ValueError("a fixed reminder needs a cart with lines")
+    if not discount_percent.is_finite() or discount_percent < 0:
+        raise ValueError("invalid fixed discount")
     total, cost = cart_to_proposal_inputs(cart)
+    text = FIXED_REMINDERS[language] if message is None else message
     return OfferProposal(
         run_id=str(run_id),
         customer_id=str(cart.partner_id),
@@ -43,7 +74,7 @@ def build_fixed_offer(
         currency=cart.currency,
         eligible_total=total,
         eligible_unit_cost_total=cost,
-        proposed_discount_percent=Decimal(0),
-        customer_message=FIXED_REMINDERS[language] if message is None else message,
+        proposed_discount_percent=discount_percent,
+        customer_message=with_coupon_line(text, language, discount_percent, str(run_id)),
         language=language,
     )
