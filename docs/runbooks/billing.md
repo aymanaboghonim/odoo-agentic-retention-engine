@@ -23,7 +23,8 @@ The workflow `.github/workflows/billing-reconcile.yml` runs daily at 06:23 UTC (
 
 ## Alerts
 
-- **Provider billing drift above USD 0.10**: the provider charged more or less than the engine estimated plus the merged evaluation reports. Usual causes: a local run with telemetry off, an evaluation run whose report PR was not merged, a price change not in the ledger rates. Check the report's per-project amounts.
-- **Provider billing day unknown**: no provider bucket for the day or a failed lookup. Never read as 0 (BR-1). If it repeats, run the workflow by dispatch later in the day (provider lateness is measured in #175).
+- **Provider billing above the estimate by USD 0.10**: OpenAI billed more than the engine estimated plus the merged evaluation reports (#175: one-sided). Usual causes: a call outside the engine's ledger (a local run with telemetry off, an evaluation run whose report PR was not merged, a leaked key), or a price change that the ledger rates miss. Check the report's per-project amounts. A bill below the estimate is expected and never alerts: the estimate prices all input at the full rate, and caching only lowers the bill.
+- **Provider billing day unknown**: no provider bucket for the day, or a lookup failed. It is never read as 0 (BR-1). The job checks the day before yesterday, because OpenAI's cost for a day appeared 16 to 19 h after the day ended (`F-104`). If it repeats, run the workflow by dispatch.
+- **Provider billing job missing**: no billing result reached Grafana in 50 h. GitHub may have dropped or delayed the schedule: on 2026-11-29 the 06:23 UTC run started at 15:44 UTC (`F-104`). Dispatch `billing-reconcile.yml` from `main`.
 
 A failed run (config or push error) is reported by GitHub by email. In a public repository a scheduled workflow is disabled after 60 days without repository activity (`F-103`); re-enable it under Actions.

@@ -3,7 +3,7 @@
     python scripts/provider_cost_reconcile.py --out-dir DIR [--day YYYY-MM-DD]
 
 Runs in `.github/workflows/billing-reconcile.yml` (environment `billing`). For each UTC day of
-the last 7 days ending at `--day` (default: yesterday) it compares:
+the last 7 days ending at `--day` (default: the day before yesterday, `LAG_DAYS`) it compares:
 
 - provider: the OpenAI organization Costs API (`GET /v1/organization/costs`, admin key,
   daily buckets, grouped by project; F-036);
@@ -13,8 +13,11 @@ the last 7 days ending at `--day` (default: yesterday) it compares:
   (`evals/release/results/*/report.json`), by the UTC day of `completed_at`. Evaluation runs
   export to Langfuse only, so they are not in the Grafana estimate (owner, 2026-11-27).
 
-drift = provider - (engine + evaluations). A day is `pass` when |drift| <= USD 0.10, `drift`
-above that, and `unknown` when the provider has no bucket for it or a lookup failed: a missing
+drift = provider - (engine + evaluations). The estimate prices every input token at the full
+rate, so caching or free tokens can only make the bill lower: a day is `drift` only when the
+provider bills more than the estimate by over USD 0.10 (a call outside the engine's ledger),
+`pass` otherwise (a lower bill is shown in the report, #175), and `unknown` when the
+provider has no bucket for it or a lookup failed: a missing
 bucket is never read as 0 (BR-1). Grafana accepts samples at most 2 h old (F-102), so the day
 cannot be backdated: the job pushes the target day's values as current gauges.
 
@@ -56,6 +59,9 @@ REQUIRED_ENV = (
     "GRAFANA_OTLP_TOKEN",
 )
 
+# #175, F-104: OpenAI's cost for a UTC day appeared 16 to 19 h after the day ended, and GitHub
+# started the 06:23 UTC schedule up to 9 h late. Two days back leaves about 30 h of margin.
+LAG_DAYS = 2
 Status = Literal["pass", "drift", "unknown"]
 Fetch = Callable[[str, Mapping[str, str]], Any]
 Post = Callable[[str, Mapping[str, str], bytes], None]
@@ -221,7 +227,8 @@ def reconcile_day(
         if engine is not None:
             drift = total - engine - evaluations
             row["drift_usd"] = str(drift)
-            row["status"] = "pass" if abs(drift) <= THRESHOLD_USD else "drift"
+            # #175: one-sided; a bill below the estimate (caching, free tokens) is not drift.
+            row["status"] = "pass" if drift <= THRESHOLD_USD else "drift"
     return row
 
 
@@ -308,7 +315,9 @@ def push(row: Mapping[str, Any], env: Mapping[str, str], now: datetime, post: Po
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="scripts/provider_cost_reconcile.py")
     parser.add_argument("--out-dir", type=Path, required=True)
-    parser.add_argument("--day", type=date.fromisoformat, help="UTC day; default yesterday")
+    parser.add_argument(
+        "--day", type=date.fromisoformat, help="UTC day; default the day before yesterday"
+    )
     return parser
 
 
@@ -326,7 +335,7 @@ def main(
     args = _parser().parse_args(argv)
     env = os.environ if env is None else env
     now = now or datetime.now(UTC)
-    target = args.day or (now.date() - timedelta(days=1))
+    target = args.day or (now.date() - timedelta(days=LAG_DAYS))
     try:
         # Preflight: every setting is checked before any lookup (fail closed).
         for key in REQUIRED_ENV:
