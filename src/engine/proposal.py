@@ -70,6 +70,13 @@ def own_reference(cart: AbandonedCart) -> str | None:
     return reference if OWN_REFERENCE.fullmatch(reference) and "@" not in reference else None
 
 
+def _masked_reference(cart: AbandonedCart, tokenizer: PiiTokenizer) -> str | None:
+    """#209: the shape-checked reference, masked like the request (no contact check: a long
+    order number is not a phone number here)."""
+    reference = own_reference(cart)
+    return None if reference is None else tokenizer.tokenize(reference)
+
+
 class ProposalError(Exception):
     """Proposal failed without exposing untrusted content."""
 
@@ -385,7 +392,9 @@ class ProposalService:
                 "cart": {
                     # #199: the model must see its own cart's reference to tell it from
                     # another cart's; an Odoo order name in a strict shape, else null.
-                    "reference": own_reference(cart),
+                    # #209: masked by the same tokenizer as the request, so a name part
+                    # inside it reads the same on both sides.
+                    "reference": _masked_reference(cart, tokenizer),
                     "currency": cart.currency,
                     "eligible_total": str(total),
                     "items": [
