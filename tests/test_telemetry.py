@@ -702,6 +702,27 @@ def test_cost_metric_matches_budget_ledger(
     assert attributes["langfuse.observation.type"] == "generation"
 
 
+def test_generation_span_opts_into_agent_observability(
+    capture: Capture, db: sa.Engine, customers: list[int]
+) -> None:
+    """OBS-25 (#193, ADR-0036): the LLM span is a Grafana generation, metadata only."""
+    run = new_run(db, customers, "erp", NAMES[1])
+    run.propose()
+    (call,) = [s for s in capture.finished_spans() if s.name == "aorte.llm.call"]
+    attributes = dict(call.attributes or {})
+    assert attributes["agento11y.record"] is True
+    assert attributes["gen_ai.conversation.id"] == str(run.run_id)
+    assert attributes["gen_ai.agent.name"] == "aorte-proposal"
+    assert not {key for key in attributes if key.startswith("gen_ai.input")} | {
+        key for key in attributes if key.startswith("gen_ai.output")
+    }
+    # The allowlist keeps only these exact shapes.
+    allowed = telemetry.SPAN_ATTRIBUTES
+    assert not allowed["agento11y.record"]("true") and not allowed["agento11y.record"](False)
+    assert not allowed["gen_ai.conversation.id"]("customer-42")
+    assert not allowed["gen_ai.agent.name"]("other-agent")
+
+
 # --- OBS-13 --------------------------------------------------------------------------------
 
 
