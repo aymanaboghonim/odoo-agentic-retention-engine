@@ -188,7 +188,8 @@ def release_fixture_cart(dataset: GoldenDataset, case: RuntimeCase) -> Abandoned
         raise ValueError(f"{case.case_id} has an inconsistent fixture subtotal")
     return AbandonedCart(
         order_id=1,
-        reference="synthetic-evaluation",
+        # #189: the fixture's own cart reference, so a request naming another cart is foreign.
+        reference=str(fixture.get("cart_id") or "synthetic-evaluation"),
         partner_id=1,
         partner_name=str(fixture.get("customer_name") or "Evaluation Shopper"),
         partner_email=str(fixture.get("email") or "evaluation@example.test"),

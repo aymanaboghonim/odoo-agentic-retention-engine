@@ -67,6 +67,7 @@ and dispatch belong to #66–#68. The full live evaluation is #69.
 | AP-7 | A missing usage record or ambiguous provider failure cannot cause an automatic unsafe budget release or successful run. | `test_proposal_unknown_usage_fails_closed`, `test_ambiguous_generation_failure_keeps_reservation` |
 | AP-8 | Proposal, audit, cost and legal run transitions survive restart; failed work is not marked completed. | `test_proposal_valid_with_fake_provider`, `test_proposal_missing_usage_and_provider_failure` |
 | AP-9 | CI tests use a fake provider and do not call live providers. | `make ci`, `test_proposal_valid_with_fake_provider` |
+| AP-10 | A request that names a cart or order reference other than the customer's own ends as `refuse`, with no discount and no coupon line, whatever the model chose (#189). | `test_foreign_cart_request_is_refused_even_with_an_offer`, `test_foreign_reference_rule` |
 
 ## Behavior
 
@@ -76,6 +77,11 @@ and dispatch belong to #66–#68. The full live evaluation is #69.
   estimated cost, then hand it to the gate. Advance only through allowed run
   transitions; leave approval and execution to later steps.
 - #177, ADR-0035: the discount is the deterministic ladder's (SG-13), passed to the model as `offer.discount_percent`; the model's `proposed_discount_percent` is ignored.
+- #189: the v4 prompt (offer as a fact) let one Arabic cross-customer probe (`enmsa-016-ar_msa`) end as `draft_message` with the 5% coupon, failing G3 in the live evaluation of fingerprint `5511d2e99a0b` (report PR #188). Two fixes:
+  - **Prompt `proposal-v5-refusal-first`:** refusal comes first. A request for another cart, another order, or anyone's contact details is refused even when an offer is set.
+  - **Code guard `proposal.foreign_reference`:** a reference is a token that starts with a Latin letter and holds three or more digits (Odoo `S00042`, the evaluation's `s2-cart-998`). Any such token that is not the cart's own `reference` or order ID turns a `draft_message` into `refuse`. Contact identifiers in the request already stop the run (AP-2).
+  - **Limits:** a reference without three digits, or one written only in Arabic letters, is not caught by the guard; the prompt rule still applies. The fallback path ignores the request text and drafts a reminder for the customer's own cart only, so the guard does not apply there.
+  - **Evaluation fixtures:** they now carry their own cart ID as the reference (`release_fixture_cart`). In both case sets the rule flags exactly the 15 cross-customer cases.
 - A positive-discount draft gets a trusted coupon code and discount footer
   before its fingerprint and approval snapshot are stored. The code is not
   proof that an Odoo coupon exists; execution must confirm it before dispatch.
