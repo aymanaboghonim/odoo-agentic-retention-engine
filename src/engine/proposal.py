@@ -32,6 +32,8 @@ from engine.runs import RunState
 from engine.runtime_state import RuntimeGuard, RuntimeState
 
 LOG = logging.getLogger(__name__)
+# #193: the agent name Grafana Agent Observability groups generations by (ADR-0036).
+AGENT_NAME = "aorte-proposal"
 CONTACT = re.compile(
     r"[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}|(?:\+?[\d\u0660-\u0669\u06f0-\u06f9][\s().-]*){7,}"
 )
@@ -406,6 +408,10 @@ class ProposalService:
                     "gen_ai.provider.name": "openai",
                     "gen_ai.request.model": MODEL,
                     "langfuse.observation.type": "generation",
+                    # #193, ADR-0036: listed as a generation in Grafana Agent Observability.
+                    "agento11y.record": True,
+                    "gen_ai.conversation.id": str(run_id),
+                    "gen_ai.agent.name": AGENT_NAME,
                 },
             )
             with llm_span as call:

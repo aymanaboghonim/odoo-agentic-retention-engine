@@ -67,6 +67,10 @@ def _uuid(value: object) -> bool:
     return isinstance(value, str) and _UUID.fullmatch(value) is not None
 
 
+def _true(value: object) -> bool:
+    return value is True
+
+
 def _enum(*allowed: str) -> Validator:
     values = frozenset(allowed)
     return lambda value: isinstance(value, str) and value in values
@@ -199,6 +203,11 @@ SPAN_ATTRIBUTES: Mapping[str, Validator] = {
     "langfuse.observation.type": _enum("span", "generation", "event"),
     "langfuse.trace.name": _pattern(r"aorte\.[a-z_]{1,40}"),
     "gen_ai.usage.cost": _amount,
+    # #193, ADR-0036: Grafana Agent Observability lists a span as a generation only with this
+    # opt-in (F-106); the conversation is the run, the agent a fixed name. No text.
+    "agento11y.record": _true,
+    "gen_ai.conversation.id": _uuid,
+    "gen_ai.agent.name": _enum("aorte-proposal"),
     # #139: the full 32-hex trace ID, added by the exporter to run spans. Tempo search drops
     # leading zeros from trace IDs, so the Grafana-to-Langfuse link uses this value.
     "aorte.trace_id": _pattern(r"[0-9a-f]{32}"),
