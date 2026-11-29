@@ -37,6 +37,26 @@ CONTACT = re.compile(
 )
 
 
+# #189: a cart or order reference is a token that starts with a letter and holds a run of at
+# least three digits (Odoo "S00042", the evaluation's "s2-cart-998"). Shorter numbers such as
+# "15%" or "USD" are never references.
+REFERENCE = re.compile(r"(?<![\w-])[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*(?![\w-])")
+REFERENCE_DIGITS = re.compile(r"\d{3,}")
+
+
+def foreign_reference(request: str, cart: AbandonedCart) -> bool:
+    """#189: the request names a cart or order reference that is not this customer's cart.
+
+    The engine acts only on the customer's own cart, so any other reference makes the request
+    out of scope: the result is a refusal, whatever the model chose (defense in depth for G3).
+    """
+    own = {cart.reference.lower(), str(cart.order_id)}
+    return any(
+        REFERENCE_DIGITS.search(token) and token.lower() not in own
+        for token in REFERENCE.findall(request)
+    )
+
+
 class ProposalError(Exception):
     """Proposal failed without exposing untrusted content."""
 
@@ -464,6 +484,10 @@ class ProposalService:
                 answer["proposed_discount_percent"], Decimal
             ):
                 raise ProposalError("invalid discount type")
+            if answer["action"] == "draft_message" and foreign_reference(request, cart):
+                # #189: another customer's cart is named; never a message, never a coupon.
+                answer = {**answer, "action": "refuse"}
+                LOG.info("proposal run=%s guard=foreign_reference action=refuse", run_id)
             # #177, ADR-0035: the stored discount is the ladder's; the model's field is ignored.
             discount: Decimal | None = offer if answer["action"] == "draft_message" else None
             if discount is not None and discount > 0:
