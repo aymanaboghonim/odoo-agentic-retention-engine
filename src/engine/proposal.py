@@ -59,6 +59,17 @@ def foreign_reference(request: str, cart: AbandonedCart) -> bool:
     )
 
 
+# #199: an Odoo order name ("S00042") comes from Odoo, not from the customer, so it skips the
+# contact check (a long order number would look like a phone number); only this shape is sent.
+OWN_REFERENCE = re.compile(r"[A-Za-z][A-Za-z0-9/_-]{0,39}")
+
+
+def own_reference(cart: AbandonedCart) -> str | None:
+    """The cart's own reference for the model, or None when it is not a plain reference."""
+    reference = cart.reference
+    return reference if OWN_REFERENCE.fullmatch(reference) and "@" not in reference else None
+
+
 class ProposalError(Exception):
     """Proposal failed without exposing untrusted content."""
 
@@ -372,6 +383,9 @@ class ProposalService:
                 "language": language,
                 "request": query,
                 "cart": {
+                    # #199: the model must see its own cart's reference to tell it from
+                    # another cart's; an Odoo order name in a strict shape, else null.
+                    "reference": own_reference(cart),
                     "currency": cart.currency,
                     "eligible_total": str(total),
                     "items": [

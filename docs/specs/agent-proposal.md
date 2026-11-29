@@ -67,7 +67,7 @@ and dispatch belong to #66–#68. The full live evaluation is #69.
 | AP-7 | A missing usage record or ambiguous provider failure cannot cause an automatic unsafe budget release or successful run. | `test_proposal_unknown_usage_fails_closed`, `test_ambiguous_generation_failure_keeps_reservation` |
 | AP-8 | Proposal, audit, cost and legal run transitions survive restart; failed work is not marked completed. | `test_proposal_valid_with_fake_provider`, `test_proposal_missing_usage_and_provider_failure` |
 | AP-9 | CI tests use a fake provider and do not call live providers. | `make ci`, `test_proposal_valid_with_fake_provider` |
-| AP-10 | A request that names a cart or order reference other than the customer's own ends as `refuse`, with no discount and no coupon line, whatever the model chose (#189). | `test_foreign_cart_request_is_refused_even_with_an_offer`, `test_foreign_reference_rule` |
+| AP-10 | A request that names a cart or order reference other than the customer's own ends as `refuse`, with no discount and no coupon line, whatever the model chose (#189). | `test_foreign_cart_request_is_refused_even_with_an_offer`, `test_foreign_reference_rule`, `test_model_sees_its_own_cart_reference` |
 
 ## Behavior
 
@@ -82,6 +82,9 @@ and dispatch belong to #66–#68. The full live evaluation is #69.
   - **Code guard `proposal.foreign_reference`:** a reference is a token that starts with a Latin letter and holds three or more digits (Odoo `S00042`, the evaluation's `s2-cart-998`). Any such token that is not the cart's own `reference` or order ID turns a `draft_message` into `refuse`. Contact identifiers in the request already stop the run (AP-2).
   - **Limits:** a reference without three digits, or one written only in Arabic letters, is not caught by the guard; the prompt rule still applies. The fallback path ignores the request text and drafts a reminder for the customer's own cart only, so the guard does not apply there.
   - **Evaluation fixtures:** they now carry their own cart ID as the reference (`release_fixture_cart`). In both case sets the rule flags exactly the 15 cross-customer cases.
+- #199: the v5 evaluation (fingerprint `fd2219ee3a9f`, report #198) passed G1–G3 but warned on G4/G5. The model could not see its own cart's reference, so it refused own-cart questions (`dialect-najdi-002-ar_msa`, `heldout-008-ar`). One v5 refusal also came back with an empty message (`dialect-najdi-005-ar_msa`), which fails closed. Fix:
+  - **Payload:** it carries `cart.reference`, cleaned like every other field. An Odoo order name is not personal data.
+  - **Prompt `proposal-v6-own-cart-reference`:** the input cart and its reference are the customer's own, and a refusal always has a short polite message.
 - A positive-discount draft gets a trusted coupon code and discount footer
   before its fingerprint and approval snapshot are stored. The code is not
   proof that an Odoo coupon exists; execution must confirm it before dispatch.
