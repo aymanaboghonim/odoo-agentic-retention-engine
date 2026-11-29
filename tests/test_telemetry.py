@@ -948,3 +948,75 @@ def test_primed_zeros_are_exported_at_start() -> None:
         assert ("aorte.reconcile.resolutions", (("aorte.resolution", "unverified"),), 0) in names
     finally:
         handle.shutdown()
+
+
+# --- #180, OBS-24: export results are counted and shown ---------------------------------
+
+
+class _Returning(SpanExporter):
+    """Returns a result without raising, like the OTLP HTTP exporter on an HTTP error."""
+
+    def __init__(self, result: SpanExportResult) -> None:
+        self.result = result
+
+    def export(self, spans: Any) -> SpanExportResult:
+        return self.result
+
+    def shutdown(self) -> None:
+        return None
+
+
+def test_returned_export_failure_is_counted_and_summarized(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """OBS-24: a FAILURE returned without an exception counts as export_failed (#180)."""
+    for result, outcome in (
+        (SpanExportResult.FAILURE, "failed"),
+        (SpanExportResult.SUCCESS, "exported"),
+    ):
+        reader = InMemoryMetricReader()
+        handle = telemetry.configure(
+            replace(ENABLED, daily_langfuse_unit_cap=100),  # the default cap is 1 per day
+            service_name="aorte-test",
+            span_exporter=InMemorySpanExporter(),
+            metric_reader=reader,
+            log_exporter=InMemoryLogRecordExporter(),
+            langfuse_exporter=_Returning(result),
+        )
+        try:
+            with telemetry.span("aorte.proposal", run_id=uuid.uuid4()):
+                with telemetry.span("aorte.llm.call"):
+                    pass
+            handle.force_flush()
+            summary = telemetry.export_summary()
+            assert summary[f"langfuse_{outcome}"] == 2
+            assert summary["span_exported"] >= 2  # the Grafana exporter is unaffected
+            failed = [
+                value
+                for labels, value in Capture(
+                    handle, InMemorySpanExporter(), reader, InMemoryLogRecordExporter()
+                ).metrics()["aorte.telemetry.dropped"]
+                if labels == {"aorte.signal": "langfuse", "aorte.reason": "export_failed"}
+            ]
+            assert failed == [2 if outcome == "failed" else 0]
+        finally:
+            handle.shutdown()
+        # The operator CLI prints one line of counts after its command: codes and numbers only.
+        erp_cli._print_export_summary()
+        line = capsys.readouterr().err.strip()
+        assert line.startswith("stage=telemetry ") and f"langfuse_{outcome}=2" in line
+        assert re.fullmatch(r"stage=telemetry( [a-z]+_[a-z]+=\d+)+", line), line
+
+
+def test_export_summary_resets_per_configure() -> None:
+    handle = telemetry.configure(
+        ENABLED,
+        service_name="aorte-test",
+        span_exporter=InMemorySpanExporter(),
+        metric_reader=InMemoryMetricReader(),
+        log_exporter=InMemoryLogRecordExporter(),
+    )
+    try:
+        assert telemetry.export_summary() == {}
+    finally:
+        handle.shutdown()

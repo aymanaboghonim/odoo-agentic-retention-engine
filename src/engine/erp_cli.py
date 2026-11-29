@@ -412,6 +412,15 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     finally:
         live.engine.dispose()
         tel.shutdown()
+        _print_export_summary()
+
+
+def _print_export_summary() -> None:
+    """#180: one line with this process's export counts (codes and counts only)."""
+    summary = telemetry.export_summary()
+    if summary:
+        fields = " ".join(f"{key}={value}" for key, value in summary.items())
+        print(f"stage=telemetry {fields}", file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":
