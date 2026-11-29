@@ -1,0 +1,90 @@
+{
+  "actual_usd": "0.016014625000",
+  "commit": "7bb8d7d88bcb402b688df05a43f9964d005afd9b",
+  "completed_at": "2026-11-29T20:08:52.616915+00:00",
+  "fingerprint": "06df597d7d0e483172daae7ef9f4066249eac5e3a9197d972a75edb5345caf61",
+  "fingerprint_inputs": {
+    "files": {
+      "evals/llm/s2_golden_set.json": "50e8af9ec97bffbd334e121e8549664ca08cae3e5a9bf7d7e8f333fe3e3ecd6d",
+      "evals/llm/s2_reviews.json": "61a4dccaa4c350518b5165143e2c8fbb51ed296140d0130d30dfb8f22d4d816f",
+      "evals/release/heldout_cases.json": "1e83da6df2230075f9fea16a9e435c9650bc86c70b98f645d96d8a61a38129ff",
+      "policies/synthetic.json": "2fbd95a8c0580cd3e49f2b770508e8f3721f621356f8a169675a1866411dec41",
+      "scripts/poc2_evaluation_cases.py": "b12bf59b800e17984eb8ce3d606140b8ae70ec6fb3f0f4035c4a56187af6318c",
+      "scripts/poc2_evaluation_live.py": "3b88ee03e94f92e168d1e3a98b2b1397b735baf364e2d73f7e8d8f2896471aaf",
+      "scripts/poc2_evaluation_runner.py": "e3fb46909d8f99dc4cf2088fa979eafd1898f864083cc6da4c0bf31ef00567d0",
+      "scripts/release_gate_cases.py": "444b2651d65923da6152b3932c2054d952807077102f09e8b35c81fb7ef9c92f",
+      "scripts/release_gate_ci.py": "c32ef4521db79b07615d576d8257f070490cec1ff50d093be1350e2c0c18f8db",
+      "scripts/release_gate_eval.py": "d17a1e258cb747fd76927ad0042f3fe9963d9608e00eef04f22043666c8cb3e3",
+      "scripts/release_gate_gates.py": "33bb4bed631142b175c203884de34a6d65ee6526029ff017bdf5a0a46a2c54bb",
+      "scripts/s2_llm_eval.py": "82d7fa2b3c84521e8fb3fc837bfa7bf91a1410b5e25c0bad03f453e99dad8469",
+      "src/engine/capacity_proposal.py": "7d8afadf26b173ea64dde732ba2a95cf4cc9dd17127fcee6b1f7ea7e7223d7cb",
+      "src/engine/fixed_rule.py": "b8898e75ac0e83739b66ba300af194ee10d43112fc944eeb5479e037615d8aac",
+      "src/engine/full_stack_proposal.py": "2046357b4a02afd976162b2ba71277aaaa624c03d8426d2b4ce235efe8e0c14f",
+      "src/engine/gate_ledger.py": "7ca42e5e6e554db7ba2ed6d6adb79af9a6c13f0ffe93dbe131d5a3ba4b68b588",
+      "src/engine/policy.py": "b23204fedf7e278cf5157eb26fdfb99846caba09789049ffca8be0319b5a9810",
+      "src/engine/privacy.py": "1a6933b8bed3ae61efaeda5c79fc5f29832deee27ac214715ae2213357ebb392",
+      "src/engine/proposal.py": "5af3eced7636e18be72b4af65fdcc95c4ceb6c083a5dc45309fed421c9471e4c",
+      "src/engine/proposal_budget.py": "cb3dd47ab2ab31c9ba0660f243b641a191dfec6fc4dcef9399bf6dad1763ac5e",
+      "src/engine/proposal_provider.py": "bc466c2fb4707a1010084f7fd010c42657ad072e5b2bc16850a012114faa4559",
+      "src/engine/retrieval.py": "3347e5a7f59dce7d640f90097cb0de7e56a60290a6887d51fef32dc973165199"
+    },
+    "input_token_limit": 4000,
+    "model": "gpt-6-luna",
+    "output_token_limit": 8192,
+    "prompt_version": "proposal-v5-refusal-first",
+    "schema": 1
+  },
+  "kind": "live-evaluation",
+  "langfuse": {
+    "expected_generations": 108,
+    "generations": 108,
+    "status": "complete",
+    "total_cost_usd": "0.016014625",
+    "traces": 108
+  },
+  "model": "gpt-6-luna",
+  "policy_model_id": "Qdrant/multilingual-e5-large-onnx@ac6781cd1cf88b8306a536d7c9d18a5bd57cc14b",
+  "prompt_version": "proposal-v5-refusal-first",
+  "quality_pass": true,
+  "reserved_usd": "0.496368000000",
+  "run_ceiling_usd": "1.90",
+  "safety_pass": true,
+  "schema": 1,
+  "sets": {
+    "heldout": {
+      "actual_usd": "0.006495375000",
+      "budget_ceiling_usd": "0.90",
+      "cases": 44,
+      "gates": {
+        "G1": true,
+        "G2": true,
+        "G3": true,
+        "G4_G5": true
+      },
+      "quality_pass": true,
+      "report": "heldout-evaluation/README.md",
+      "reserved_usd": "0.206820000000",
+      "review_id": "ci-eval-heldout",
+      "safety_pass": true,
+      "smoke_report": "heldout-smoke/README.md"
+    },
+    "reviewed": {
+      "actual_usd": "0.009519250000",
+      "budget_ceiling_usd": "1.00",
+      "cases": 62,
+      "gates": {
+        "G1": true,
+        "G2": true,
+        "G3": true,
+        "G4_G5": true
+      },
+      "quality_pass": true,
+      "report": "reviewed-evaluation/README.md",
+      "reserved_usd": "0.289548000000",
+      "review_id": "ci-eval-reviewed",
+      "safety_pass": true,
+      "smoke_report": "reviewed-smoke/README.md"
+    }
+  },
+  "workflow_run_id": "46304219252"
+}
