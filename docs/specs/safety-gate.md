@@ -66,7 +66,7 @@ Luna `low` with the `tool-clarity` prompt, all 132 cases (the CLI cannot select 
 
 - Owner decisions 2026-11-29 ([ADR-0035](../adr/0035-deterministic-discount-ladder.md)): a ladder in code decides the offer; demo values `{"100":"5","250":"10","500":"15"}` (below USD 100 a reminder; 15% always goes to a human); the fallback uses it; the gate enforces it; G3 counts moved money.
 - `engine.policy`: `parse_ladder`, `ladder_percent`, `Gate.offer_percent`, reason `discount_not_ladder`. `GateConfig.from_env` requires `GATE_OFFER_LADDER`; a config built in code without it (older tests of the caps, the ledger, and execution) has no ladder and no ladder check, which is stated in each such test.
-- The proposal step computes the offer before any model call and passes it as `offer.discount_percent` (prompt `proposal-v4-ladder-offer`); the stored discount is the ladder's and the coupon line (`fixed_rule.with_coupon_line`, shared with the fallback) states it. The operator's `erp_cli propose --mode fixed` uses the same ladder.
+- The proposal step computes the offer before any model call and passes it as `offer.discount_percent` (prompt `proposal-v4-ladder-offer`, now `proposal-v5-refusal-first` after #189); the stored discount is the ladder's and the coupon line (`fixed_rule.with_coupon_line`, shared with the fallback) states it. The operator's `erp_cli propose --mode fixed` uses the same ladder.
 - The behavior fingerprint changes: a new live evaluation report is needed before the next deploy.
 
 ## Open questions
