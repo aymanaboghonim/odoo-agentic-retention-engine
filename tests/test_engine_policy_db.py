@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import threading
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -37,13 +38,19 @@ def engine() -> Iterator[sa.Engine]:
     eng.dispose()
 
 
+def _without_ladder(env: dict[str, str]) -> GateConfig:
+    return replace(GateConfig.from_env(env), offer_ladder=None)
+
+
 def _config(budget: str) -> GateConfig:
-    return GateConfig.from_env(
+    """The ledger in isolation: the ladder is removed (#177; tested in test_discount_ladder.py)."""
+    return _without_ladder(
         {
             "GATE_TIMEZONE": "Asia/Riyadh",
             "GATE_CURRENCY": "USD",
             "GATE_DAILY_BUDGET": budget,
             "GATE_CATEGORY_MIN_MARGINS": '{"decor": "0.20"}',
+            "GATE_OFFER_LADDER": '{"100": "5", "250": "10", "500": "15"}',
         }
     )
 

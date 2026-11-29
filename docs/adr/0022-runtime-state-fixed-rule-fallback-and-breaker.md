@@ -1,6 +1,6 @@
 # ADR-0022: Engine runtime state, fixed-rule fallback, and circuit breaker
 
-- Status: accepted
+- Status: accepted; decision 2 ("0%-discount" only) superseded in part by [ADR-0035](0035-deterministic-discount-ladder.md)
 - Date: 2026-11-16
 - Issue: #87
 

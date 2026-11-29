@@ -61,7 +61,7 @@ and dispatch belong to #66–#68. The full live evaluation is #69.
 | AP-1 | Context is bound to the run's customer and cart; model-controlled IDs cannot expand access. | `test_proposal_rejects_cross_customer_context` |
 | AP-2 | Only an allowlisted, masked payload is sent in explicit synthetic-only mode; detected contact identifiers fail closed. | `test_proposal_outbound_privacy` |
 | AP-3 | Untrusted input cannot change system instructions, tool permissions, or deterministic gate rules. | `test_proposal_untrusted_input_is_data` |
-| AP-4 | Malformed outputs and invalid claims cannot become executable proposals; proposed discounts are controlled by the gate. | `test_proposal_rejects_invalid_output`, `test_generated_discounts_reach_deterministic_gate` |
+| AP-4 | Malformed outputs and invalid claims cannot become executable proposals; proposed discounts are controlled by the gate. | `test_proposal_rejects_invalid_output`, `test_ladder_sets_the_discount_never_the_model` |
 | AP-5 | Every candidate proposal is passed through the deterministic gate; no coupon or message is issued by this step. | `test_proposal_gate_handoff_has_no_side_effects` |
 | AP-6 | Reservations across concurrent calls cannot exceed the configured per-run estimate ceiling; usage and errors are recorded. | `test_proposal_budget_concurrent_reservations`, `test_proposal_records_usage_and_failures`, `test_budget_blocks_count_and_generation` |
 | AP-7 | A missing usage record or ambiguous provider failure cannot cause an automatic unsafe budget release or successful run. | `test_proposal_unknown_usage_fails_closed`, `test_ambiguous_generation_failure_keeps_reservation` |
@@ -75,6 +75,7 @@ and dispatch belong to #66–#68. The full live evaluation is #69.
 - Given valid usage and a valid structured answer, record the proposal and
   estimated cost, then hand it to the gate. Advance only through allowed run
   transitions; leave approval and execution to later steps.
+- #177, ADR-0035: the discount is the deterministic ladder's (SG-13), passed to the model as `offer.discount_percent`; the model's `proposed_discount_percent` is ignored.
 - A positive-discount draft gets a trusted coupon code and discount footer
   before its fingerprint and approval snapshot are stored. The code is not
   proof that an Odoo coupon exists; execution must confirm it before dispatch.

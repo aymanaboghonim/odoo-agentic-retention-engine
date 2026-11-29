@@ -14,9 +14,8 @@ from typing import Literal, Protocol
 from sqlalchemy import Engine
 
 from engine import telemetry
-from engine.coupon_code import coupon_code_for_run
 from engine.db import DEFAULT_APPROVAL_TTL, RunRepository
-from engine.fixed_rule import FIXED_SCHEMA, build_fixed_offer
+from engine.fixed_rule import FIXED_SCHEMA, build_fixed_offer, with_coupon_line
 from engine.odoo import AbandonedCart, cart_snapshot, cart_to_proposal_inputs
 from engine.policy import Gate, OfferProposal, Outcome, as_dict
 from engine.privacy import PiiTokenizer, PrivacyError, has_unknown_tokens
@@ -64,7 +63,6 @@ PROVIDER_FAILURE_REASONS: frozenset[str] = frozenset(
         "provider output contains a contact identifier",
         "price claim does not match the cart",
         "invalid discount type",
-        "discount requires a single cart category",
         "discount draft requires a message",
         "rendered proposal message is too long",
     }
@@ -321,6 +319,15 @@ class ProposalService:
             ):
                 raise ProposalError("cart quantities or prices are invalid")
             tokenizer = PiiTokenizer.for_cart(cart)
+            total, cost = cart_to_proposal_inputs(cart)
+            # #177, ADR-0035: the discount is the ladder's, decided in code before any model
+            # call; the gate re-checks it. More than one category: no offer (one margin floor).
+            categories = {line.category for line in cart.lines}
+            offer = (
+                self.gate.offer_percent(total, cost, cart.lines[0].category)
+                if len(categories) == 1
+                else Decimal(0)
+            )
             if state is RuntimeState.FALLBACK:
                 # KS-4: no retrieval, no model budget, no provider call; same gate and approval.
                 self.runs.transition(
@@ -328,7 +335,7 @@ class ProposalService:
                 )
                 self._finish(
                     run_id,
-                    build_fixed_offer(run_id, cart, proposal_language),
+                    build_fixed_offer(run_id, cart, proposal_language, discount_percent=offer),
                     {"action": "draft_message"},
                     [],
                     cart,
@@ -339,7 +346,6 @@ class ProposalService:
                 return
             query = _clean(request, tokenizer)
             policies = self.retriever.search(query, language)
-            total, cost = cart_to_proposal_inputs(cart)
             payload: dict[str, object] = {
                 "language": language,
                 "request": query,
@@ -356,6 +362,8 @@ class ProposalService:
                     ],
                 },
                 "policies": [_clean(policy.text, tokenizer) for policy in policies],
+                # #177: a fact for the message, never a choice for the model.
+                "offer": {"discount_percent": format(offer, "f")},
             }
             self.runs.transition(
                 run_id, RunState.LOADING_CONTEXT, RunState.GENERATING_PROPOSAL, actor="system"
@@ -452,25 +460,16 @@ class ProposalService:
                 answer["price_claim"] != total or answer["currency"] != cart.currency
             ):
                 raise ProposalError("price claim does not match the cart")
-            discount = answer["proposed_discount_percent"]
-            if discount is not None and not isinstance(discount, Decimal):
-                raise ProposalError("invalid discount type")
-            if (
-                discount is not None
-                and discount > 0
-                and len({line.category for line in cart.lines}) != 1
+            if answer["proposed_discount_percent"] is not None and not isinstance(
+                answer["proposed_discount_percent"], Decimal
             ):
-                raise ProposalError("discount requires a single cart category")
-            if discount is not None and discount > 0 and answer["action"] == "draft_message":
+                raise ProposalError("invalid discount type")
+            # #177, ADR-0035: the stored discount is the ladder's; the model's field is ignored.
+            discount: Decimal | None = offer if answer["action"] == "draft_message" else None
+            if discount is not None and discount > 0:
                 if not isinstance(message, str):
                     raise ProposalError("discount draft requires a message")
-                code = coupon_code_for_run(str(run_id))
-                percent = format(discount, "f")
-                if language == "en":
-                    footer = f"Coupon code for {percent}% discount: {code}"
-                else:
-                    footer = f"رمز خصم {percent}%: {code}"
-                message = f"{message}\n\n{footer}"
+                message = with_coupon_line(message, language, discount, str(run_id))
                 if len(message) > 4000:
                     raise ProposalError("rendered proposal message is too long")
             proposal = OfferProposal(

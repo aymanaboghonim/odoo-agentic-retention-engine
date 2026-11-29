@@ -38,10 +38,10 @@ from engine.execution import (
     ExecutionSettings,
     TestDestination,
 )
-from engine.fixed_rule import FIXED_REMINDERS, FIXED_SCHEMA, build_fixed_offer
+from engine.fixed_rule import FIXED_REMINDERS, FIXED_SCHEMA, build_fixed_offer, with_coupon_line
 from engine.gate_ledger import InMemoryGateLedger
-from engine.odoo import AbandonedCart, CartLine
-from engine.policy import Gate, GateConfig, Outcome, evaluate
+from engine.odoo import AbandonedCart, CartLine, cart_to_proposal_inputs
+from engine.policy import Gate, GateConfig, Outcome, evaluate, ladder_percent
 from engine.proposal import (
     NON_PROVIDER_FAILURE_REASONS,
     PROVIDER_FAILURE_REASONS,
@@ -211,13 +211,15 @@ class Dispatcher:
         return f"message-{len(self.sent)}"
 
 
-def gate() -> Gate:
+def gate(ladder: str = "{}") -> Gate:
+    """Flow tests use no ladder steps; the ladder ones pass their own (#177)."""
     config = GateConfig.from_env(
         {
             "GATE_TIMEZONE": "Asia/Riyadh",
             "GATE_CURRENCY": "USD",
             "GATE_DAILY_BUDGET": "100",
             "GATE_CATEGORY_MIN_MARGINS": '{"decor":"0.2"}',
+            "GATE_OFFER_LADDER": ladder,
         }
     )
     return Gate(config, InMemoryGateLedger())
@@ -327,16 +329,22 @@ def test_fallback_makes_no_llm_call_and_uses_gate(h: Harness) -> None:
 
 
 def test_fallback_respects_safety_gate() -> None:
-    """EV-5: for any cart the fixed rule is a 0% offer that the gate accepts as is."""
+    """EV-5: for any cart the fixed rule offers the ladder's percent and the gate accepts it.
+
+    #177, ADR-0035: the fallback uses the same ladder (0% for a mixed-category cart, a cart
+    without a floor or a cost, or below the first step); above 10% it needs a human.
+    """
     rng = random.Random(87)
     config = GateConfig.from_env(
         {
             "GATE_TIMEZONE": "Asia/Riyadh",
             "GATE_CURRENCY": "USD",
-            "GATE_DAILY_BUDGET": "100",
+            "GATE_DAILY_BUDGET": "1000000000",  # the caps under test, not the daily budget
             "GATE_CATEGORY_MIN_MARGINS": '{"decor":"0.2"}',
+            "GATE_OFFER_LADDER": '{"100": "5", "250": "10", "500": "15"}',
         }
     )
+    offered = set()
     for index in range(200):
         lines = tuple(
             CartLine(
@@ -352,18 +360,53 @@ def test_fallback_respects_safety_gate() -> None:
         )
         cart = make_cart(lines=lines, partner_id=rng.randint(1, 10**6), order_id=index + 1)
         language = rng.choice(["en", "ar"])
-        offer = build_fixed_offer(uuid.uuid4(), cart, language)  # type: ignore[arg-type]
+        total, cost = cart_to_proposal_inputs(cart)
+        single = len({line.category for line in cart.lines}) == 1
+        percent = ladder_percent(config, total, cost, cart.lines[0].category) if single else 0
+        run = uuid.uuid4()
+        offer = build_fixed_offer(run, cart, language, discount_percent=Decimal(percent))  # type: ignore[arg-type]
         decision = evaluate(offer, config, now=datetime.now(UTC), ledger=InMemoryGateLedger())
-        assert offer.proposed_discount_percent == 0, cart
-        assert decision.outcome is Outcome.AUTO_APPROVE, (cart, decision)
-        assert offer.customer_message == FIXED_REMINDERS[language]
+        assert decision.outcome is not Outcome.REJECT, (cart, decision)
+        assert offer.proposed_discount_percent <= config.hard_cap_percent  # type: ignore[operator]
+        expected = Outcome.NEEDS_APPROVAL if percent > 10 else Outcome.AUTO_APPROVE
+        assert decision.outcome is expected, (cart, decision)
+        assert offer.customer_message == with_coupon_line(
+            FIXED_REMINDERS[language], language, Decimal(percent), str(run)
+        )
+        offered.add(Decimal(percent))
+    assert {Decimal(0), Decimal(5), Decimal(15)} <= offered  # not vacuous
+    ten = make_cart(
+        lines=(CartLine(1, "desk", None, "decor", Decimal(1), Decimal(300), Decimal(100)),)
+    )
+    total, cost = cart_to_proposal_inputs(ten)
+    assert ladder_percent(config, total, cost, "decor") == 10  # the middle step, auto-approved
     with pytest.raises(ValueError, match="en and ar"):
         build_fixed_offer(uuid.uuid4(), make_cart(), "fr")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="lines"):
         build_fixed_offer(uuid.uuid4(), make_cart(lines=()), "en")
-    # The reminder never states a discount or a price.
+    with pytest.raises(ValueError, match="invalid fixed discount"):
+        build_fixed_offer(uuid.uuid4(), make_cart(), "en", discount_percent=Decimal(-1))
+    # The reminder text itself never states a discount or a price; only the coupon line does.
     for text in FIXED_REMINDERS.values():
         assert "%" not in text and not re.search(r"\d", text)
+
+
+def test_fallback_proposal_carries_the_ladder_offer(h: Harness) -> None:
+    """#177, ADR-0035: in fallback the proposal step offers the ladder's percent, no LLM call."""
+    h.gate = gate('{"1": "5"}')  # the harness cart reaches the first step
+    h.set_state(RuntimeState.FALLBACK)
+    run_id = h.propose("en")
+    with h.db.connect() as conn:
+        row = conn.execute(
+            sa.text("SELECT proposal, gate_result FROM agent_proposals WHERE run_id=:r"),
+            {"r": run_id},
+        ).one()
+    assert Decimal(row.proposal["proposed_discount_percent"]) == 5
+    assert row.proposal["customer_message"] == with_coupon_line(
+        FIXED_REMINDERS["en"], "en", Decimal(5), str(run_id)
+    )
+    assert row.gate_result["outcome"] == "auto_approve"
+    assert h.provider.calls == 0
 
 
 def test_fallback_executes_fixed_runs_and_holds_llm_runs(h: Harness) -> None:

@@ -168,13 +168,15 @@ class Unused:
         raise AssertionError("synthetic dispatcher must not be used for ERP runs")
 
 
-def gate() -> Gate:
+def gate(ladder: str = "{}") -> Gate:
+    """Privacy flows test messages, not offers: no ladder steps unless a test asks (#177)."""
     config = GateConfig.from_env(
         {
             "GATE_TIMEZONE": "Asia/Riyadh",
             "GATE_CURRENCY": "USD",
             "GATE_DAILY_BUDGET": "100",
             "GATE_CATEGORY_MIN_MARGINS": '{"decor":"0.2"}',
+            "GATE_OFFER_LADDER": ladder,
         }
     )
     return Gate(config, InMemoryGateLedger())
@@ -276,6 +278,7 @@ def erp_run(
     *,
     consent: bool = True,
     provider: Provider | None = None,
+    ladder: str = "{}",
     **cart_changes: Any,
 ) -> Erp:
     customer = new_customer(customers)
@@ -285,7 +288,7 @@ def erp_run(
         customer,
         order,
         Reader(make_cart(customer, order, **cart_changes)),
-        gate(),
+        gate(ladder),
         provider or Provider(),
     )
     if consent:
@@ -437,8 +440,7 @@ def test_duplicate_trigger_has_no_repeated_side_effect(db: sa.Engine, customers:
     assert (first.created, first.skipped["active_run"]) == (1, 1)
     assert second.created == 0 and second.skipped["active_run"] == 2
     assert run_count(db, customer) == 1
-    ctx = erp_run(db, customers, provider=Provider())
-    ctx.provider.discount = 5
+    ctx = erp_run(db, customers, provider=Provider(), ladder='{"1": "5"}')  # #177: a coupon
     ctx.provider.message = "Hi {{PII_NAME_1}}"
     ctx.propose()
     ctx.service().execute_erp(ctx.run_id)
@@ -811,8 +813,7 @@ def test_loyalty_preflight_blocks_positive_discount_execution(
     db: sa.Engine, customers: list[int]
 ) -> None:
     """PR-6: the ERP path checks readiness before a coupon claim; zero-discount skips it."""
-    ctx = erp_run(db, customers)
-    ctx.provider.discount = 5
+    ctx = erp_run(db, customers, ladder='{"1": "5"}')  # #177: the ladder gives the discount
     ctx.provider.message = "Hi"
     ctx.loyalty_installed = False
     ctx.propose()

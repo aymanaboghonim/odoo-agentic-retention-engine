@@ -162,6 +162,7 @@ def test_activity_and_coupon_created_through_json2(world: dict[str, Any]) -> Non
                 "GATE_CURRENCY": cart.currency,
                 "GATE_DAILY_BUDGET": "1000",
                 "GATE_CATEGORY_MIN_MARGINS": '{"decor": "0"}',
+                "GATE_OFFER_LADDER": '{"100": "5", "250": "10", "500": "15"}',
             }
         ),
         InMemoryGateLedger(),

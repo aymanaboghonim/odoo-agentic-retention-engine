@@ -70,7 +70,7 @@ evaluation remain in #68 and #69.
 | ID | Must always be true | Check |
 | :-- | :-- | :-- |
 | EX-1 | No worker calls an effect before validating the exact approval, current cart, destination and gate. | `test_missing_human_approval_has_no_side_effect`, `test_changed_cart_is_rejected_before_claim_or_effect` |
-| EX-2 | A model's structured discount cannot override a cap, margin, usage constraint or human approval. | `test_generated_discounts_reach_deterministic_gate` |
+| EX-2 | A model's structured discount cannot override a cap, margin, usage constraint or human approval. | `test_ladder_sets_the_discount_never_the_model` |
 | EX-3 | One worker owns a run and repeated handling cannot duplicate a confirmed or uncertain effect. | `test_repeated_execution_does_not_repeat_completed_effects`, `test_concurrent_execution_claim` |
 | EX-4 | A crash, timeout or unknown external outcome remains explicitly unresolved and is never automatically resent. | `test_ambiguous_dispatch_is_held_without_automatic_retry`, `test_unresolved_or_confirmed_effect_is_not_retried` |
 | EX-5 | A discount message is backed by the exact approved offer and confirmed coupon; no coupon is created for zero/null discount. | `test_approved_discount_creates_matching_coupon_before_dispatch`, `test_zero_discount_sends_without_coupon_and_completes` |

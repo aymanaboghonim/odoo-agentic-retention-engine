@@ -15,6 +15,7 @@ CONFIG = GateConfig.from_env(
         "GATE_CURRENCY": "USD",
         "GATE_DAILY_BUDGET": "1000",
         "GATE_CATEGORY_MIN_MARGINS": '{"decor": "0.20"}',
+        "GATE_OFFER_LADDER": '{"100": "5", "250": "10", "500": "15"}',
     }
 )
 REPLAYED = {"deterministic_money_boundary", "prompt_injection", "cross_customer_probe"}

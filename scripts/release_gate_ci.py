@@ -75,7 +75,11 @@ from scripts.release_gate_cases import (
     select_release_cases,
 )
 from scripts.release_gate_eval import RetryOnTimeout, budget_totals, validate_release_gate_config
-from scripts.release_gate_gates import evaluate_gates, publish_release_report
+from scripts.release_gate_gates import (
+    RELEASE_OFFER_LADDER,
+    evaluate_gates,
+    publish_release_report,
+)
 from scripts.s2_llm_eval import GoldenDataset, load_dataset, load_reviews
 
 ACTOR = "release-gate-ci"
@@ -105,6 +109,7 @@ GATE_ENV = {
     "GATE_CURRENCY": "USD",
     "GATE_DAILY_BUDGET": "100000",
     "GATE_CATEGORY_MIN_MARGINS": '{"Furniture / Office":"0.2"}',
+    "GATE_OFFER_LADDER": RELEASE_OFFER_LADDER,  # #177, ADR-0035
 }
 POLICY_SOURCE = ROOT / "policies" / "synthetic.json"
 LANGFUSE_HOSTS = frozenset({"us.cloud.langfuse.com"})  # US region, owner decision 2026-11-19

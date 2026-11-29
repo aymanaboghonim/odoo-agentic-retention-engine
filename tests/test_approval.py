@@ -63,6 +63,7 @@ def gate() -> Gate:
             "GATE_CURRENCY": "USD",
             "GATE_DAILY_BUDGET": "100",
             "GATE_CATEGORY_MIN_MARGINS": '{"decor":"0.2"}',
+            "GATE_OFFER_LADDER": '{"100": "5", "250": "10", "500": "15"}',
         }
     )
     return Gate(config, InMemoryGateLedger())
@@ -87,9 +88,10 @@ def pending(db: sa.Engine, gate: Gate) -> Iterator[uuid.UUID]:
         cart_owner_id="9",
         category="decor",
         currency="USD",
-        eligible_total=Decimal("100"),
-        eligible_unit_cost_total=Decimal("40"),
-        proposed_discount_percent=Decimal("12"),
+        # #177: the ladder's top step (USD 500+ gives 15%, above auto-approve: a human decides).
+        eligible_total=Decimal("500"),
+        eligible_unit_cost_total=Decimal("200"),
+        proposed_discount_percent=Decimal("15"),
         customer_message="A synthetic offer.",
     )
     record = json.loads(json.dumps(asdict(proposal), default=str))
@@ -313,9 +315,10 @@ def test_execution_rechecks_safety_gate(gate: Gate) -> None:
         cart_owner_id="9",
         category="decor",
         currency="USD",
-        eligible_total=Decimal("100"),
-        eligible_unit_cost_total=Decimal("40"),
-        proposed_discount_percent=Decimal("12"),
+        # #177: the ladder's top step (USD 500+ gives 15%, which needs a human).
+        eligible_total=Decimal("500"),
+        eligible_unit_cost_total=Decimal("200"),
+        proposed_discount_percent=Decimal("15"),
     )
     now = datetime.now(UTC)
     approval = gate.issue_approval(proposal, now=now, human_approved=True)
@@ -327,7 +330,7 @@ def test_execution_rechecks_safety_gate(gate: Gate) -> None:
         )
     with pytest.raises(GateRejected):
         gate.issue_approval(
-            replace(proposal, eligible_unit_cost_total=Decimal("80")), now=now, human_approved=True
+            replace(proposal, eligible_unit_cost_total=Decimal("400")), now=now, human_approved=True
         )
     with pytest.raises(GateRejected):
         gate.issue_approval(replace(proposal, run_id="other"), now=now, human_approved=True)
@@ -338,6 +341,7 @@ def test_execution_rechecks_safety_gate(gate: Gate) -> None:
                 "GATE_CURRENCY": "USD",
                 "GATE_DAILY_BUDGET": "1",
                 "GATE_CATEGORY_MIN_MARGINS": '{"decor":"0.2"}',
+                "GATE_OFFER_LADDER": '{"100": "5", "250": "10", "500": "15"}',
             }
         ),
         InMemoryGateLedger(),
@@ -589,6 +593,7 @@ def gate_for_ttl() -> Gate:
                 "GATE_CURRENCY": "USD",
                 "GATE_DAILY_BUDGET": "100",
                 "GATE_CATEGORY_MIN_MARGINS": '{"decor":"0.2"}',
+                "GATE_OFFER_LADDER": '{"100": "5", "250": "10", "500": "15"}',
             }
         ),
         InMemoryGateLedger(),

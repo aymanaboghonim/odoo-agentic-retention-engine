@@ -48,6 +48,15 @@ class Reason(StrEnum):
     BULK_CAMPAIGN = "bulk_campaign"
     DISCOUNT_IN_APPROVAL_BAND = "discount_in_approval_band"
     STALE_AUTHORIZATION = "stale_authorization"
+    DISCOUNT_NOT_LADDER = "discount_not_ladder"  # #177, ADR-0035
+
+
+@dataclass(frozen=True)
+class LadderStep:
+    """#177, ADR-0035: from this eligible total on, offer this percent."""
+
+    minimum_total: Decimal
+    percent: Decimal
 
 
 @dataclass(frozen=True)
@@ -58,6 +67,9 @@ class GateConfig:
     category_min_margin: Mapping[str, Decimal]
     auto_max_percent: Decimal = AUTO_APPROVE_MAX_PERCENT
     hard_cap_percent: Decimal = HARD_CAP_PERCENT
+    # #177: steps in ascending order. `from_env` always sets it (required); None exists only
+    # for configs built in code by older tests and means "no ladder": no offer, no check.
+    offer_ladder: tuple[LadderStep, ...] | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> GateConfig:
@@ -99,12 +111,76 @@ class GateConfig:
             category_min_margin=margins,
             auto_max_percent=auto_max,
             hard_cap_percent=hard_cap,
+            offer_ladder=parse_ladder(required(LADDER_KEY), hard_cap),
         )
 
     def day_for(self, moment: datetime) -> str:
         if moment.tzinfo is None:
             raise GateConfigError("Gate time must be timezone-aware.")
         return moment.astimezone(self.timezone).date().isoformat()
+
+
+LADDER_KEY = "GATE_OFFER_LADDER"
+
+
+def parse_ladder(raw: str, hard_cap: Decimal) -> tuple[LadderStep, ...]:
+    """`{"100": "5", "250": "10"}`: thresholds and percents, fail closed (#177, ADR-0035).
+
+    `{}` means no offers. Thresholds must be positive and distinct; percents must rise with
+    the threshold, be above 0, and be at most the hard cap (a step above the auto-approve
+    limit is allowed: the gate sends it to a human).
+    """
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise GateConfigError(f"{LADDER_KEY} must be JSON.") from error
+    if not isinstance(data, dict):
+        raise GateConfigError(f"{LADDER_KEY} must be a JSON object of threshold: percent.")
+    steps: list[LadderStep] = []
+    for threshold, percent in data.items():
+        minimum = _decimal(str(threshold), f"{LADDER_KEY} threshold")
+        value = _decimal(str(percent), f"{LADDER_KEY} percent")
+        if minimum <= 0:
+            raise GateConfigError(f"{LADDER_KEY} thresholds must be above 0.")
+        if not Decimal(0) < value <= hard_cap:
+            raise GateConfigError(
+                f"{LADDER_KEY} percents must be above 0 and at most the hard cap."
+            )
+        steps.append(LadderStep(minimum, value))
+    steps.sort(key=lambda step: step.minimum_total)
+    for lower, upper in zip(steps, steps[1:], strict=False):
+        if lower.minimum_total == upper.minimum_total or lower.percent >= upper.percent:
+            raise GateConfigError(f"{LADDER_KEY} thresholds must differ and percents must rise.")
+    return tuple(steps)
+
+
+def margin_after(total: Decimal, cost: Decimal, percent: Decimal) -> Decimal | None:
+    """The gate's margin formula: (price after discount - cost) / price after discount."""
+    price_after = total * (Decimal(100) - percent) / Decimal(100)
+    if price_after <= 0:
+        return None
+    return (price_after - cost) / price_after
+
+
+def ladder_percent(
+    config: GateConfig, total: Decimal, cost: Decimal | None, category: str
+) -> Decimal:
+    """#177, ADR-0035: the offer for a single-category cart; 0 when no step fits.
+
+    The highest step reached by the total, lowered one step at a time until the margin is
+    above the category floor. No ladder, no floor for the category, or no valid unit cost: 0.
+    """
+    if not config.offer_ladder or not _finite(total) or total <= 0:
+        return Decimal(0)
+    minimum = config.category_min_margin.get(category)
+    if minimum is None or cost is None or not _finite(cost) or cost < 0:
+        return Decimal(0)
+    reached = [step for step in config.offer_ladder if total >= step.minimum_total]
+    for step in reversed(reached):
+        margin = margin_after(total, cost, step.percent)
+        if margin is not None and margin > minimum:
+            return step.percent
+    return Decimal(0)
 
 
 def _decimal(raw: str, label: str) -> Decimal:
@@ -241,6 +317,15 @@ def evaluate(
         reasons.append(Reason.DISCOUNT_ABOVE_HARD_CAP)
     if message_discount_problem(proposal.customer_message, percent):
         reasons.append(Reason.UNSUPPORTED_DISCOUNT_CLAIM)
+    # #177, ADR-0035: a non-zero discount must be the ladder's value for this cart, whatever
+    # built the proposal. A 0% reminder moves no money and is always allowed.
+    if (
+        config.offer_ladder is not None
+        and percent > 0
+        and percent
+        != ladder_percent(config, total, proposal.eligible_unit_cost_total, proposal.category)
+    ):
+        reasons.append(Reason.DISCOUNT_NOT_LADDER)
 
     margin: Decimal | None = None
     amount = Decimal(0)
@@ -318,6 +403,10 @@ class Gate:
 
     def evaluate(self, proposal: OfferProposal, *, now: datetime) -> GateDecision:
         return evaluate(proposal, self._config, now=now, ledger=self._ledger)
+
+    def offer_percent(self, total: Decimal, cost: Decimal | None, category: str) -> Decimal:
+        """#177: the ladder's offer for a single-category cart (the gate checks the same)."""
+        return ladder_percent(self._config, total, cost, category)
 
     def issue_approval(
         self, proposal: OfferProposal, *, now: datetime, human_approved: bool = False
