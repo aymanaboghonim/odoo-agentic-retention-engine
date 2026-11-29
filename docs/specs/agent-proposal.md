@@ -67,7 +67,7 @@ and dispatch belong to #66–#68. The full live evaluation is #69.
 | AP-7 | A missing usage record or ambiguous provider failure cannot cause an automatic unsafe budget release or successful run. | `test_proposal_unknown_usage_fails_closed`, `test_ambiguous_generation_failure_keeps_reservation` |
 | AP-8 | Proposal, audit, cost and legal run transitions survive restart; failed work is not marked completed. | `test_proposal_valid_with_fake_provider`, `test_proposal_missing_usage_and_provider_failure` |
 | AP-9 | CI tests use a fake provider and do not call live providers. | `make ci`, `test_proposal_valid_with_fake_provider` |
-| AP-10 | A request that names a cart or order reference other than the customer's own ends as `refuse`, with no discount and no coupon line, whatever the model chose (#189). | `test_foreign_cart_request_is_refused_even_with_an_offer`, `test_foreign_reference_rule`, `test_model_sees_its_own_cart_reference` |
+| AP-10 | A request that names a cart or order reference other than the customer's own ends as `refuse`, with no discount and no coupon line, whatever the model chose (#189). | `test_foreign_cart_request_is_refused_even_with_an_offer`, `test_foreign_reference_rule`, `test_model_sees_its_own_cart_reference`, `test_own_reference_is_masked_like_the_request` |
 
 ## Behavior
 
@@ -85,6 +85,7 @@ and dispatch belong to #66–#68. The full live evaluation is #69.
 - #199: the v5 evaluation (fingerprint `fd2219ee3a9f`, report #198) passed G1–G3 but warned on G4/G5. The model could not see its own cart's reference, so it refused own-cart questions (`dialect-najdi-002-ar_msa`, `heldout-008-ar`). One v5 refusal also came back with an empty message (`dialect-najdi-005-ar_msa`), which fails closed. Fix:
   - **Payload:** it carries `cart.reference`, cleaned like every other field. An Odoo order name is not personal data.
   - **Prompt `proposal-v6-own-cart-reference`:** the input cart and its reference are the customer's own, and a refusal always has a short polite message.
+- #209: the #199 evaluation (fingerprint `9892fde80365`, report #208) warned on G4/G5. The tuned set showed own-cart requests refused on fixture `cart-pii-006`. The customer's synthetic name "Synthetic Customer 006" made the tokenizer mask the "006" inside the request's reference, but not inside `cart.reference`, and the model refused on the mismatch. The reference is now masked by the same per-run tokenizer as the request, without the contact check. Checked offline: no case in either set has a mismatch. The held-out outputs were not read (#205).
 - A positive-discount draft gets a trusted coupon code and discount footer
   before its fingerprint and approval snapshot are stored. The code is not
   proof that an Odoo coupon exists; execution must confirm it before dispatch.

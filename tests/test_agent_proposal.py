@@ -471,6 +471,18 @@ def test_model_sees_its_own_cart_reference(db: sa.Engine, run_id: uuid.UUID) -> 
     assert proposal["action"] == "draft_message"
 
 
+def test_own_reference_is_masked_like_the_request(db: sa.Engine, run_id: uuid.UUID) -> None:
+    """#209: a name part inside the reference is masked on both sides, so they still match."""
+    provider = FakeProvider()
+    carts = Carts(replace(cart(), partner_name="Synthetic Customer 006", reference="s2-cart-006"))
+    generate(service(db, provider, carts), run_id, "Help me finish cart s2-cart-006.")
+    assert provider.payload is not None
+    reference = cast(dict[str, object], provider.payload["cart"])["reference"]
+    request = cast(str, provider.payload["request"])
+    assert isinstance(reference, str) and "006" not in reference  # the name part is a token
+    assert reference in request  # the same masked text on both sides
+
+
 @pytest.mark.parametrize(
     ("reference", "sent"),
     [
