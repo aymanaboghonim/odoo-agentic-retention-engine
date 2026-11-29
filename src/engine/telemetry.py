@@ -838,6 +838,25 @@ def sanitize_span(span: ReadableSpan, *, text: bool = False) -> tuple[ReadableSp
     return safe, dropped + len(span.events) + len(span.links)
 
 
+# #180: per-process export tallies by signal and outcome (counts only, no values), so a
+# short-lived CLI process can print what happened to its telemetry (its metrics may never be
+# scraped). A result of FAILURE without an exception (an HTTP error, a timeout) counts too.
+_EXPORTS: dict[tuple[str, str], int] = {}
+# Its own lock: `Telemetry.shutdown` holds `_LOCK` while the providers flush (and tally).
+_EXPORT_LOCK = threading.Lock()
+
+
+def _tally(signal: str, outcome: str, count: int) -> None:
+    with _EXPORT_LOCK:
+        _EXPORTS[(signal, outcome)] = _EXPORTS.get((signal, outcome), 0) + count
+
+
+def export_summary() -> dict[str, int]:
+    """Counts like `{"langfuse_exported": 2, "span_failed": 0}` for this process (#180)."""
+    with _EXPORT_LOCK:
+        return {f"{signal}_{outcome}": n for (signal, outcome), n in sorted(_EXPORTS.items())}
+
+
 class SafeSpanExporter(SpanExporter):
     """Cap, rebuild, then export spans; a failing exporter never raises (OBS-1, OBS-5)."""
 
@@ -880,10 +899,16 @@ class SafeSpanExporter(SpanExporter):
         if not safe:
             return SpanExportResult.SUCCESS
         try:
-            return self._inner.export(safe)
+            result = self._inner.export(safe)
         except Exception:  # noqa: BLE001
+            result = SpanExportResult.FAILURE
+        if result is SpanExportResult.SUCCESS:
+            _tally(self._signal, "exported", len(safe))
+        else:
+            # #180: a returned FAILURE (HTTP error, timeout) was silent before.
             _drop(self._signal, "export_failed", len(safe))
-            return SpanExportResult.FAILURE
+            _tally(self._signal, "failed", len(safe))
+        return result
 
     def shutdown(self) -> None:
         try:
@@ -939,10 +964,15 @@ class SafeLogExporter(LogRecordExporter):
         if not safe:
             return LogRecordExportResult.SUCCESS
         try:
-            return self._inner.export(safe)
+            result = self._inner.export(safe)
         except Exception:  # noqa: BLE001
-            _drop("log", "export_failed", len(safe))
-            return LogRecordExportResult.FAILURE
+            result = LogRecordExportResult.FAILURE
+        if result is LogRecordExportResult.SUCCESS:
+            _tally("log", "exported", len(safe))
+        else:
+            _drop("log", "export_failed", len(safe))  # #180: a returned FAILURE counts too
+            _tally("log", "failed", len(safe))
+        return result
 
     def shutdown(self) -> None:
         try:
@@ -1176,6 +1206,8 @@ def configure(
         _STATE.tracer = tracer_provider.get_tracer("engine")
         _STATE.meter = meter_provider.get_meter("engine")
         _STATE.instruments.clear()
+        with _EXPORT_LOCK:
+            _EXPORTS.clear()  # #180: tallies are per configured process
         _STATE.eval_text = settings.eval_text and langfuse_exporter is not None
         _STATE.handle = handle
         if settings.apm and span_exporter is not None:
