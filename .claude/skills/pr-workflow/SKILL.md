@@ -38,7 +38,7 @@ Rules are in [docs/process.md](../../../docs/process.md). This is the step list.
   CI_PULL_REQUEST=1 PR_BODY="$(gh pr view --json body --jq .body)" uv run --no-sync python scripts/check_traceability.py
   ```
 
-- Never use GitHub's "Update branch" button: it adds a merge commit without `Refs #<N>`, and the traceability check fails (#191). Squash merge does not need the branch to be up to date. If it happened, cherry-pick the non-merge commits onto a new `<N>-...` branch from `main`, open a new PR, and close the old one (#192).
+- Never use GitHub's "Update branch" button: it adds a merge commit without `Refs #<N>`, and the traceability check fails (#191). `main` requires branches to be up to date, so when a PR is behind, merge `main` locally with a message that has `Refs #<N>` (`git merge --no-ff main -m "Merge main into <branch>" -m "Refs #<N>"`), run the traceability check, and push normally (no force push). This also works for the evaluation workflow's report PRs (#198).
 - `make ci` passes (when it exists, issue #8).
 - No secrets, no real customer data.
 - Every decision made in this change is in an ADR, the facts register or STATUS.

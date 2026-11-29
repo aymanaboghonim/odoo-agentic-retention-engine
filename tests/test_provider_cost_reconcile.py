@@ -22,7 +22,7 @@ import pytest
 from scripts import provider_cost_reconcile as billing
 
 ROOT = Path(__file__).resolve().parents[1]
-NOW = datetime(2026, 11, 27, 6, 23, tzinfo=UTC)
+NOW = datetime(2026, 11, 28, 6, 23, tzinfo=UTC)  # #175: two days back
 TARGET = date(2026, 11, 26)
 # Synthetic values, built at run time so no key-shaped literal is in the repo (secret scan).
 ADMIN_KEY = "-".join(("synthetic", "admin", "value"))
@@ -208,8 +208,10 @@ def test_drift_includes_merged_evaluation_reports(
         "proj_synthetic_a": "0.123456",
         "proj_synthetic_b": "0.01",
     }
-    # The day with the 0.9 evaluation is far off: drift, and still no amount in the output.
-    assert report["days"]["2026-11-25"]["status"] == "drift"
+    # #175: a bill far below the estimate (the 0.9 evaluation) is not drift: caching or free
+    # tokens only lower the bill. Only a bill above the estimate is drift (see the push test).
+    assert Decimal(report["days"]["2026-11-25"]["drift_usd"]) < -Decimal("0.10")
+    assert report["days"]["2026-11-25"]["status"] == "pass"
     assert_no_leak(output)
 
 
@@ -302,7 +304,7 @@ def test_unfinished_day_and_push_failure(
     fakes = Fakes()
     assert (
         billing.main(
-            ["--out-dir", str(tmp_path), "--day", "2026-11-27"],
+            ["--out-dir", str(tmp_path), "--day", "2026-11-28"],
             ENV,
             fetch=fakes.fetch,
             post=fakes.post,

@@ -46,9 +46,9 @@ locals {
     # #130, BR-1: the daily billing job pushes the latest finished day as current gauges
     # (Grafana takes samples at most 2 h old, F-102); 50 h covers one late or missed run.
     billing_drift = {
-      title   = "Provider billing drift above USD 0.10"
-      summary = "OpenAI's daily cost differs from the engine's estimate plus the merged evaluation reports by more than USD 0.10; see reports/billing/ in the backups bucket."
-      expr    = "max(abs(last_over_time(aorte_billing_drift_usd{${local.env}}[50h])))"
+      title   = "Provider billing above the estimate by USD 0.10"
+      summary = "OpenAI billed more than the engine's estimate plus the merged evaluation reports by over USD 0.10 (a call outside the engine's ledger); see reports/billing/ in the backups bucket. A lower bill is expected (caching) and never alerts (#175)."
+      expr    = "max(last_over_time(aorte_billing_drift_usd{${local.env}}[50h]))"
       above   = 0.1
       for     = "0s"
     }
@@ -56,6 +56,14 @@ locals {
       title   = "Provider billing day unknown"
       summary = "The billing job could not get the provider cost or the engine estimate for its day; an unknown day is never read as 0 (BR-1)."
       expr    = "1 - max(last_over_time(aorte_billing_known{${local.env}}[50h]))"
+      above   = 0
+      for     = "0s"
+    }
+    # #175: no rule fires on no data, so a scheduled run that never starts needs its own rule.
+    billing_missing = {
+      title   = "Provider billing job missing"
+      summary = "No billing reconciliation result reached Grafana in 50 h: GitHub may have dropped or delayed the schedule; dispatch billing-reconcile.yml by hand (runbook billing)."
+      expr    = "absent_over_time(aorte_billing_known{${local.env}}[50h])"
       above   = 0
       for     = "0s"
     }

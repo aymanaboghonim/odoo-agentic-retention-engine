@@ -37,6 +37,7 @@ def test_alert_rules_are_quiet_while_stopped() -> None:
         "reconcile_unverified",  # #132
         "billing_drift",  # #130
         "billing_unknown",
+        "billing_missing",  # #175
     }
     # Every rule: no data is OK, so a stopped stack (no data at all) never fires.
     assert TEXT.count('no_data_state  = "OK"') == 1 and 'dynamic "rule"' in TEXT

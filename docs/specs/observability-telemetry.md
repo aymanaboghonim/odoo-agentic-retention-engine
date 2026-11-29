@@ -73,6 +73,7 @@ All fail closed. `TELEMETRY_ENABLED` must be `YES` or `NO`. With `YES`, the Graf
 | OBS-11 | Every configured export host has an AAAA record before the AWS rollout. | smoke SM-6, `test_smoke_checks_export_host_ipv6` |
 | RL-1 | The relay serves only `/lf-otel/*`, only to the Langfuse origin, with caching off, and returns 403 without the secret header. | `tests/test_lf_relay.py` (`test_relay_behavior_policy` with python-hcl2, function logic under Node), live `aws cloudfront test-function` |
 | BR-1 | The billing job prints no amounts or keys; a missing provider day is `unknown`, never 0. | `test_billing_reconcile_output_and_missing_bucket` |
+| BR-2 | Drift is one-sided: a day is `drift` only when the provider bills more than the estimate by over USD 0.10; a lower bill (caching, free tokens) is `pass` (#175). | `test_drift_includes_merged_evaluation_reports`, `test_unfinished_day_and_push_failure` |
 | OBS-12 | APM spans never carry a full URL, query string, the Telegram bot path, or SQL parameters. | `test_apm_spans_are_scrubbed` |
 | OBS-13 | At a daily cap, export stops for the rest of the UTC day and the dropped items are counted; runs are not affected. | `test_daily_export_cap_stops_export_and_counts_drops` |
 | OBS-14 | Alloy sends only allowlisted metrics, no logs, and its container has a hard memory limit. | `test_alloy_config_allowlist_and_memory_limit` |
@@ -200,7 +201,16 @@ Code: [telemetry.py](../../src/engine/telemetry.py) (allowlists, validators, saf
 
 - First run by dispatch 2026-11-28 (run 46148959020, 13:18 UTC, about 15 s of work): log `billing day=2026-11-27 status=pass push=ok` and `billing report=stored`; the job's steps print no amount, and the log has 0 matches of the AWS account ID. `reports/billing/2026-11-27.json` (1,621 bytes) is the only object under `reports/`. All 7 days `pass`; 2026-11-26 has one project with spend (the #156 evaluation run, counted from its merged report), the other days a bucket with no results (no spend).
 - Grafana: the four gauges arrive as 4 series with labels `deployment_environment_name`, `service_name`, `job` only (the resource attribute is promoted); `aorte_billing_known` is 1. Both billing rules are `inactive`, health `ok`.
-- Lateness (`F-104`): not measurable yet, because no day in the window had spend on the day before a run. The 2026-11-26 spend was visible at 2026-11-28 13:18 UTC.
+- Root cause of the "missing" scheduled runs (2026-11-29). Nothing failed:
+  - **28 Nov:** no run was due. The workflow merged at 13:16 UTC, after that day's 06:23 slot.
+  - **29 Nov:** GitHub started the 06:23 UTC schedule at 15:44 UTC (run 46280087179), 9 h 21 min late. It is not a timezone offset: GitHub cron is UTC, and OpenAI's daily buckets start at UTC midnight.
+  - **Its result:** `status=unknown` for 28 Nov, because OpenAI had no bucket yet. A dispatch at 19:12 UTC gave `pass` (`F-104`).
+- Found on the way: OpenAI billed USD 0 for the 26 and 28 Nov evaluation and MVP calls, while the estimate was USD 0.0136 on 26 Nov. The owner found the data-sharing tier enabled (free daily tokens "will not appear as a cost"). The owner turned it off on 2026-11-29 ([ADR-0037](../adr/0037-openai-data-sharing-off-and-one-sided-billing-drift.md)).
+- Changes (owner, 2026-11-29):
+  - The job checks the day before yesterday (`LAG_DAYS = 2`).
+  - Drift is one-sided (BR-2).
+  - The rule "Provider billing job missing" (`absent_over_time(aorte_billing_known[50h])`) covers a dropped schedule. Every rule's no-data state stays OK.
+  - The estimate prices all input at the full `F-005` rate and never reads cached tokens, so it is an upper bound. Prompts over 272K tokens, the one case where the price goes up, cannot happen (input limit 4,000).
 
 ## Open questions
 
