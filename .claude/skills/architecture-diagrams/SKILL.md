@@ -22,8 +22,27 @@ C4 levels drawn as Mermaid `flowchart` diagrams ([ADR-0011](../../../docs/adr/00
 - Heading: diagram type and scope. Inside the diagram: one titled outer subgraph, and under it a `Key` subgraph with one box per color used, linked with `~~~`, so it shows in fullscreen. Do not set `linkStyle default` (it makes `~~~` links visible). Give subgraphs a transparent fill, and check the light and dark themes.
 - Element: `"<b>Name</b><br/>[Type: technology]<br/>short purpose"`. People and software systems need no technology. Types: `[Person]`, `[Software system]` (ours), `[External system]`, `[Container: ...]`, `[Component]`. One element per system.
 - Arrow: one direction, from the caller, with a verb and the protocol, for example `reads carts<br/>[SQL, read-only]`.
-- `flowchart TB` with `direction LR` or `TB` in the outer subgraph, about ten nodes. Split before it gets crowded. Start with the same compact `%%{init}%%` line as the existing diagrams, and aim for landscape: C1, C2 and the run flow should fit one laptop screen; C3 and deployment may scroll.
+- `flowchart TB`: one titled outer subgraph, and the `Key` under it. CI-10 (`scripts/check_diagrams.py`) enforces the pinned layout, the key, at most 14 nodes and 12 arrows.
 - Planned parts never mix with built ones. Put them in a separate diagram whose title says "planned, not built".
+
+## Layout that a reader can scan
+
+The reader sees GitHub, not your renderer. GitHub scales a diagram to its column and never reflows it, and it does not publish its Mermaid version (`F-110`). Mermaid 12 changed the default layout, look and text wrapping, so a diagram tuned in Mermaid 11 can double in height. Lesson from #213: do not trust one renderer.
+
+1. **Pin.** Copy the front matter from `scripts/check_diagrams.py` (`PIN`). Do not use `%%{init}%%`.
+2. **Budget.** Rendered at about 784 px wide: at most about 600 px high, with text still readable. Fitting by shrinking the text is not a fix.
+3. **Shapes that work.** A fan (one box in the middle, neighbors in one column), or rows of three boxes that link row to row (the README run flow). No arrow may pass behind a box.
+4. **Split by purpose** before adding a tenth arrow or a second hub. Details that do not change the picture go into a table or a sentence below.
+5. **Direction trap.** A subgraph's `direction` is ignored when its nodes link outside it. Link subgraph to subgraph.
+6. **Short text.** A purpose of about 25 characters, one line.
+7. **Render in both versions**, dark and light, and look at each picture:
+
+   ```bash
+   npx -y @mermaid-js/mermaid-cli@12.2.0 -i docs/architecture/system-overview.md -o <dir>/out.md -e png -t dark -b "#0d1117"
+   npx -y @mermaid-js/mermaid-cli@11.17.1 -i docs/architecture/system-overview.md -o <dir>/out.md -e png
+   ```
+
+   Then check the GitHub preview on a laptop before merge. It is the only real test.
 
 ## Check before you commit
 

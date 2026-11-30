@@ -73,6 +73,11 @@ repos:
         entry: uv run --no-sync python scripts/check_readme_claims.py
         language: system
         pass_filenames: false
+      - id: diagrams
+        name: check diagrams (pinned layout, key, size limits)
+        entry: uv run --no-sync python scripts/check_diagrams.py
+        language: system
+        pass_filenames: false
         always_run: true
       - id: terraform
         name: terraform fmt, validate, and policy (INF-1..INF-7)

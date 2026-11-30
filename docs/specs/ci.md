@@ -27,6 +27,7 @@ Non-goals: test live APIs, use paid services, validate external links over the n
 | CI-7 | Link checks do not require network access. | `scripts/check_links.sh` with lychee offline mode |
 | CI-8 | Engine module boundaries hold on the transitive import graph (#111, [ADR-0012](../adr/0012-worker-owned-agent-execution.md), [ADR-0028](../adr/0028-explicit-run-state-machine-instead-of-langgraph.md)). BND-1: `approval_api`, `approval_cli`, and `auth` never reach `odoo`, `channels`, `execution`, or `proposal_provider`. BND-2: the gate (`policy`) imports no engine module. BND-3: the LLM adapter (`proposal_provider`) imports no engine module. BND-4: only `execution`, `worker`, and `erp_cli` import `channels`. | `scripts/check_import_boundaries.py` in `make ci`; `tests/test_import_boundaries.py::test_approval_path_cannot_reach_side_effects_even_indirectly`, `::test_gate_imports_no_engine_module`, `::test_llm_adapter_imports_no_engine_module`, `::test_only_execution_paths_import_channels` |
 | CI-9 | The README states no deployment status that can expire (#213); the current state is in STATUS. | `scripts/check_readme_claims.py`, `test_expiring_deployment_claims_are_refused` |
+| CI-10 | Every Mermaid diagram in the README and `docs/architecture/` pins its layout, has a key, and stays within the node and arrow limits (#213). | `scripts/check_diagrams.py`, `test_bad_diagrams_are_refused` |
 
 ## Behavior
 

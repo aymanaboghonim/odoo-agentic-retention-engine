@@ -13,8 +13,21 @@ An engine that runs beside Odoo and follows up on abandoned carts. For each cart
 
 ## Run flow (one cart)
 
+**Part 1: propose.** Every draft goes to the safety gate in part 2, whichever path wrote it.
+
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 18, "rankSpacing": 28, "padding": 8, "diagramPadding": 4}}}%%
+---
+config:
+  layout: dagre
+  look: classic
+  flowchart:
+    curve: linear
+    wrappingWidth: 260
+    nodeSpacing: 20
+    rankSpacing: 34
+    padding: 8
+    diagramPadding: 4
+---
 flowchart TB
     subgraph prepare["Prepare"]
         direction LR
@@ -32,47 +45,84 @@ flowchart TB
         mode -- "model" --> rag --> llm
         mode -- "fixed or fallback" --> fixed
     end
-    subgraph decide["Decide and act"]
-        direction LR
-        gate{"5: Safety<br/>gate"}
-        human(["Approver reviews<br/>the offer"])
-        exec(["6: Operator runs the execute<br/>command and confirms"])
-        act["7: Recheck, create coupon<br/>if any, send once"]
-        stop["Stopped,<br/>no message sent"]
-        gate -- "up to 10%: auto-approved,<br/>no review" --> exec
-        gate -- "over 10% to 15%:<br/>needs approval" --> human
-        gate -- "LLM refused, over 15%, off the<br/>ladder, margin or budget fails" --> stop
-        human -- "approve" --> exec
-        human -- "reject or expire" --> stop
-        exec --> act
-        act -- "recheck fails" --> stop
-    end
     subgraph legend["Key"]
         direction LR
-        k1["Code"] ~~~ k2["LLM step"] ~~~ k3(["Person"]) ~~~ k4["Safety gate"] ~~~ k5["Stop"]
+        k0["Code"] ~~~ k1["LLM step"] ~~~ k2(["Person"])
     end
-    prepare --> draft --> decide
-    decide ~~~ legend
+    prepare --> draft
+    draft ~~~ legend
 
     classDef code fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
     classDef model fill:#dcfce7,stroke:#15803d,color:#0f172a
     classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
+    classDef phase fill:transparent,stroke:#94a3b8
+    class scan,offer,mode,rag,fixed,k0 code
+    class llm,k1 model
+    class start,k2 person
+    class prepare,draft,legend phase
+```
+
+**Part 2: decide and send.**
+
+```mermaid
+---
+config:
+  layout: dagre
+  look: classic
+  flowchart:
+    curve: linear
+    wrappingWidth: 260
+    nodeSpacing: 20
+    rankSpacing: 34
+    padding: 8
+    diagramPadding: 4
+---
+flowchart TB
+    subgraph decide["Decide"]
+        direction LR
+        gate{"5: Safety gate"}
+        human(["Approver reviews<br/>the offer"])
+        ok["Approved"]
+        stop["Stopped,<br/>no message sent"]
+        gate -- "up to 10%:<br/>auto-approved" --> ok
+        gate -- "over 10% to 15%" --> human
+        gate -- "LLM refused, over 15%,<br/>off ladder, margin, budget" --> stop
+        human -- "approve" --> ok
+        human -- "reject, expire" --> stop
+    end
+    subgraph send["Send, only when approved"]
+        direction LR
+        exec(["6: Operator runs<br/>execute and confirms"])
+        act["7: Recheck, create<br/>coupon if any"]
+        done["8: Send once"]
+        stop2["Recheck fails:<br/>no message sent"]
+        exec --> act --> done
+        act --> stop2
+    end
+    subgraph legend["Key"]
+        direction LR
+        k0["Code"] ~~~ k1(["Person"]) ~~~ k2["Safety gate"] ~~~ k3["Stop"]
+    end
+    decide --> send
+    send ~~~ legend
+
+    classDef code fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
+    classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
     classDef safety fill:#fee2e2,stroke:#b91c1c,color:#0f172a
     classDef halt fill:#fee2e2,stroke:#b91c1c,color:#0f172a,stroke-width:4px
-    class scan,offer,mode,rag,fixed,act,k1 code
-    class llm,k2 model
-    class start,human,exec,k3 person
-    class gate,k4 safety
-    class stop,k5 halt
     classDef phase fill:transparent,stroke:#94a3b8
-    class prepare,draft,decide,legend phase
+    class ok,act,done,k0 code
+    class human,exec,k1 person
+    class gate,k2 safety
+    class stop,stop2,k3 halt
+    class decide,send,legend phase
 ```
 
 How to read it:
 
 - **Auto-approved is not auto-sent.** Up to 10%, no human decision is needed. In the MVP an operator still runs the `propose` and `execute` commands, for two reasons: the first sends are supervised, with an exact confirmation of the run and the destination, and worker-owned execution is not built yet. It is the target (#220), and it removes both manual steps for normal traffic ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)).
 - **Two people roles.** The operator runs commands. The approver decides offers over 10%, through an API that checks the role and records who decided.
-- **State and safety.** Each run is a row in PostgreSQL with an explicit state machine. Every state change and its audit event are written in one transaction. Step 7 repeats the gate and recipient checks before each effect. Effects are claimed and recorded, and an uncertain one is held, never resent. A recheck that fails after the coupon exists leaves the message unsent.
+- **State and safety.** Each run is a row in PostgreSQL with an explicit state machine. Every state change and its audit event are written in one transaction. Step 7 repeats the gate and recipient checks before the coupon, and they run again before the send in step 8. Effects are claimed and recorded, and an uncertain one is held, never resent. A recheck that fails after the coupon exists leaves the message unsent.
 - **Colors and structure.** Blue, yellow and red mean the same as in the [architecture overview](docs/architecture/system-overview.md) (C4 context, containers, components, deployment), where green is a data store.
 
 ## Engineering practices
