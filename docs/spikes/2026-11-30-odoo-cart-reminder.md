@@ -1,4 +1,4 @@
-# Odoo 19 abandoned-cart reminder: consent, offer, frequency
+# Odoo 19 Community abandoned-cart reminder: consent, offer, frequency
 
 Issue: #213. Question: what does Odoo's built-in reminder check before it emails a customer? Fact row: `F-111`.
 
@@ -24,6 +24,8 @@ Issue: #213. Question: what does Odoo's built-in reminder check before it emails
 
 ## Limits
 
+- **Community only.** The image has no Enterprise modules. The official edition table lists Email Marketing, SMS Marketing and eCommerce in both editions, and Marketing Automation, Social Marketing and Subscriptions in Enterprise only (`F-112`). So the paid edition is not only hosting and support. Enterprise behavior was not tested: make no claim about it.
+- **Community has other tools.** Email Marketing can exclude blacklisted contacts (`use_exclusion_list`) and is a separate tool that a person sets up. Automation rules (`base_automation`) are in Community too, and could call the reminder. Neither was tested as a cart follow-up.
 - Default settings and template only. An admin can edit the template, or use other Odoo tools (marketing automation, mass mailing). Those were not tested.
 - One version, one run, and a handful of carts.
 - Whether a reminder counts as marketing or as a service message depends on the law that applies (open question Q12). This report makes no legal claim.

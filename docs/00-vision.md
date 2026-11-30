@@ -15,7 +15,7 @@ Odoo version, licence, and what the demo data contains are facts to verify (see 
 ## Pain points (as-is)
 
 1. **Static offers.** Every customer sees the same offers. No segmentation.
-2. **Abandoned carts.** No smart, personal follow-up. Odoo 19 has a reminder, off by default. With its default settings it adds no offer, and it checks neither the mail blacklist nor how often a customer is contacted ([F-111](facts-register.md)).
+2. **Abandoned carts.** No smart, personal follow-up. Odoo 19 Community has a reminder, off by default. With its default settings it adds no offer, and it checks neither the mail blacklist nor how often a customer is contacted ([F-111](facts-register.md)). Enterprise adds Marketing Automation, which was not tested ([F-112](facts-register.md)).
 3. **Churn and cold start.** No next-best-action based on RFM (recency, frequency, monetary) or CLV (customer lifetime value).
 4. **Slow campaigns.** Marketing spends a long time matching slow-moving products to customer segments.
 
