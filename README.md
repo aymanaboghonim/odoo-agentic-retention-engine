@@ -6,10 +6,20 @@ An engine that runs beside Odoo and follows up on abandoned carts. For each cart
 
 | Topic | Summary |
 | :-- | :-- |
-| **Problem** | An LLM writing customer offers can promise discounts the business can't afford, leak customer data, or follow injected instructions. |
-| **Approach** | Code runs fixed steps. The LLM, when used, is one step with a structured output and no tools. A safety gate in code checks every offer; a person approves offers over 10%, up to 15%. |
+| **Business problem** | Shops lose sales in abandoned carts. A follow-up must decide who may be contacted, what offer the shop can afford, and what to say, for every cart. Odoo's own reminder, with default settings, sends a template email with no offer and does not check the blacklist or how often a customer is contacted ([test](docs/spikes/2026-11-30-odoo-cart-reminder.md)). |
+| **Why it is hard** | An LLM can write the message, but it can also promise discounts the business can't afford, leak customer data, or follow injected instructions. |
+| **Approach** | A layer beside Odoo; Odoo's code is not changed. Code decides who is contacted and the offer, and checks every message. The LLM only writes text, when used. A person approves offers over 10%, up to 15%. |
 | **Evidence** | Spec-driven: features are specified as invariants, verified by tests, CI checks or live smoke checks ([specs](docs/specs/)). The latest live evaluation passes all five release gates on both bilingual test sets ([report](evals/release/results/eval-20261129T2050Z-9f97ecec552a/README.md)). The live AWS session of 2026-11-28 ran commit `a6854ac`, before this evaluated version ([report](evals/aws-mvp/results/2026-11-28-tier2-close/README.md)); the current deployment state is in [STATUS](docs/STATUS.md). |
 | **Stack** | Python 3.14, FastAPI, PostgreSQL with `pgvector`, OpenAI Responses API, Odoo 19 (JSON-2 API), Terraform, AWS (ECS on EC2, CloudFront, Cognito), OpenTelemetry with Grafana Cloud. |
+
+The pain points below are the [vision](docs/00-vision.md)'s working assumptions for a stand-in shop:
+
+| Pain point | Answer | Status |
+| :-- | :-- | :-- |
+| Abandoned carts | Follow-up only with the customer's opt-in, and a gated offer | Built, operator-started |
+| Static offers | Offer by cart value, limited by margin | Partly: no customer segments |
+| Churn, no next best action | RFM/CLV over order history | Tier 3 |
+| Slow campaigns | Slow products matched to segments, with human approval | Tier 4 |
 
 ## Run flow (one cart)
 
@@ -189,6 +199,7 @@ Measured cost ([report](evals/aws-mvp/results/2026-11-19-cost/summary.md)): USD 
 
 ## Known limits
 
+- Business impact is not measured: there is no real traffic, and all data is synthetic.
 - One host, no high availability. It stops every night to save cost.
 - Arabic dialects and code-switching are not covered by the test sets, whose size and held-out limits are [above](#evaluation-results).
 - Email goes to Mailpit, a test mail server. A production email provider is Tier 3 work.
@@ -201,10 +212,7 @@ Measured cost ([report](evals/aws-mvp/results/2026-11-19-cost/summary.md)): USD 
 
 ## What comes next
 
-- **Tier 3 (MVP):** a production email provider and WhatsApp, the operator UI in English and Arabic, and next best action over order history.
-- **Tier 4 (after the MVP):** customer replies, a campaign builder, an analytics copilot for operators, and an agent framework spike.
-
-The checklist is in [STATUS](docs/STATUS.md).
+Beyond the pain points above: Tier 3 adds a production email provider, WhatsApp and an operator UI in English and Arabic; Tier 4 adds customer replies, an analytics copilot and an agent framework spike. The checklist is in [STATUS](docs/STATUS.md).
 
 ## How this was built
 
