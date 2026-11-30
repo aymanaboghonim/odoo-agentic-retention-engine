@@ -1,15 +1,15 @@
 # Odoo Agentic Retention Engine
 
-An engine that runs beside Odoo and follows up on abandoned carts. For each cart, code decides the offer from a fixed discount ladder, and an LLM drafts a short message in English or Modern Standard Arabic, grounded in the shop's policies. A safety gate checks the result, a human approves the larger discounts, and only then is a coupon created in Odoo and the message sent by email or Telegram. In the MVP an operator starts each proposal and each send. Odoo stays the system of record. All data in this repository is synthetic.
+An engine that runs beside Odoo and follows up on abandoned carts. For each cart, code decides the offer from a fixed discount ladder, and a short message is written in English or Modern Standard Arabic: from a fixed template, or in model mode by an LLM grounded in the shop's policies. A safety gate checks the result, a person approves offers over 10%, and only then is a coupon created in Odoo and the message sent by email or Telegram. In the MVP an operator starts each proposal and each send. Odoo stays the system of record. All data in this repository is synthetic.
 
 ## At a glance
 
 | Topic | Summary |
 | :-- | :-- |
 | **Problem** | An LLM writing customer offers can promise discounts the business can't afford, leak customer data, or follow injected instructions. |
-| **Approach** | An agentic workflow. Code runs fixed steps, and the LLM is one bounded step with structured output and no tools. Guardrails in code and human-in-the-loop approval stand before every side effect. |
-| **Evidence** | The latest live evaluation ([report](evals/release/results/eval-20261129T2050Z-9f97ecec552a/README.md)) passes all five release gates on both bilingual test sets (62 and 44 cases). Specs define 120+ invariants with named tests or CI checks. The AWS deployment was last checked live on 2026-11-28. |
-| **Stack** | Python 3.14, FastAPI, SQLAlchemy, PostgreSQL with `pgvector`, FastEmbed, the OpenAI Responses API behind a provider-neutral port, Odoo 19 (JSON-2 API), Terraform, AWS (ECS on EC2, CloudFront, Cognito), OpenTelemetry with Grafana Cloud. |
+| **Approach** | Code runs fixed steps. The LLM, when used, is one step with a structured output and no tools. A safety gate in code checks every offer; a person approves offers over 10%, up to 15%. |
+| **Evidence** | Spec-driven: features are specified as invariants, verified by tests, CI checks or live smoke checks ([specs](docs/specs/)). The latest live evaluation passes all five release gates on both bilingual test sets ([report](evals/release/results/eval-20261129T2050Z-9f97ecec552a/README.md)). The AWS stack was last checked live on 2026-11-28, on an earlier commit (`a6854ac`); the evaluated version is not deployed yet. |
+| **Stack** | Python 3.14, FastAPI, PostgreSQL with `pgvector`, OpenAI Responses API, Odoo 19 (JSON-2 API), Terraform, AWS (ECS on EC2, CloudFront, Cognito), OpenTelemetry with Grafana Cloud. |
 
 ## Run flow (one cart)
 
@@ -71,27 +71,23 @@ How to read it:
 
 - **Auto-approved is not auto-sent.** Up to 10%, no human decision is needed. In the MVP an operator still runs the `propose` and `execute` commands, for two reasons: the first sends are supervised, with an exact confirmation of the run and the destination, and worker-owned execution is not built yet. It is the target (#220), and it removes both manual steps for normal traffic ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)).
 - **Two people roles.** The operator runs commands. The approver decides offers over 10%, through an API that checks the role and records who decided.
-- **One LLM step** (green). Everything else is deterministic code or a person. Blue, yellow and red mean the same as in the architecture diagrams, where green is a data store.
 - **State and safety.** Each run is a row in PostgreSQL with an explicit state machine. Every state change and its audit event are written in one transaction. Step 7 repeats the gate and recipient checks before each effect. Effects are claimed and recorded, and an uncertain one is held, never resent. A recheck that fails after the coupon exists leaves the message unsent.
-- **Structure.** The C4 context, containers, components and deployment are in the [architecture overview](docs/architecture/system-overview.md).
+- **Colors and structure.** Blue, yellow and red mean the same as in the [architecture overview](docs/architecture/system-overview.md) (C4 context, containers, components, deployment), where green is a data store.
 
 ## Engineering practices
 
 | Practice | How it is applied | Evidence |
 | :-- | :-- | :-- |
-| Bounded LLM step | One call per run, no tools, a versioned JSON output schema. The model sees only allowlisted fields. | [proposal spec](docs/specs/agent-proposal.md) |
-| Guardrails in code | Discounts over 15% are rejected; 10% to 15% need a human. Margin and the daily budget are checked again just before execution. Approval can't override a rule. | [safety gate spec](docs/specs/safety-gate.md), [ADR-0018](docs/adr/0018-financial-safety-gate-decisions.md) |
-| Human-in-the-loop | An approval is bound to the exact proposal version and expires. Roles: `viewer`, `approver`, `admin` (OIDC). | [RBAC spec](docs/specs/operator-rbac-and-expiring-approvals.md) |
-| Prompt-injection defense | Cart and policy text is passed as data, never as instructions. Context loads only for the run's own customer and cart, never from an id the model returns. | [proposal spec](docs/specs/agent-proposal.md), gate G3 below |
-| Data minimization | Customer data is tokenized before any LLM or telemetry call, and restored only at send time. Consent is per channel and fails closed. | [privacy spec](docs/specs/privacy-consent-retention.md) |
-| Idempotent side effects | A run is claimed once, and its coupon and message are recorded effects. In the MVP they start from the operator CLI, after the final gate check. | [state machine spec](docs/specs/agent-state-machine.md), [ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md) |
-| Cost control | The worst-case cost is reserved against per-run and per-review budgets before each call, then the real cost is settled from the provider's usage. | `src/engine/proposal_budget.py` |
-| Fallback and kill switch | A fixed reminder with no LLM call and the same ladder offer takes the same path. A circuit breaker can only switch to that fallback. Only `admin` can halt or re-enable, and an unreadable state counts as halted. | [ADR-0022](docs/adr/0022-runtime-state-fixed-rule-fallback-and-breaker.md), [ADR-0035](docs/adr/0035-deterministic-discount-ladder.md), [runbook](docs/runbooks/kill-switch.md) |
-| Observability | Traces, metrics, logs, alerts and LLM generations go to Grafana Cloud, from an attribute allowlist: metadata only, no customer text. | [spec](docs/specs/observability-telemetry.md), [runbook](docs/runbooks/grafana.md) |
-| Billing reconciliation | A daily job compares the provider's bill with the engine's estimate and alerts when the bill is higher. | [ADR-0034](docs/adr/0034-billing-reconciliation-in-its-own-environment.md), [ADR-0037](docs/adr/0037-openai-data-sharing-off-and-one-sided-billing-drift.md) |
-| Evaluation before release | No release unless the safety gates pass on bilingual test sets run against the live model. Each run records the model, prompt version, and dataset hash. | [release gates spec](docs/specs/release-gates-and-kill-switch.md), [results](#evaluation-results) |
-| Spec-first development | Each feature starts with a spec whose invariants map to tests. Decisions are ADRs. Prices and limits come from a verified facts register. | [docs/specs/](docs/specs/), [docs/adr/](docs/adr/) |
-| Infrastructure as code | Terraform with a saved plan, an automated policy check (no open ports, no public IPv4, encryption, nightly stop), and owner review. Only the reviewed plan is applied. | [deployment spec](docs/specs/aws-mvp-deployment.md) |
+| One LLM step | One generation call per run, no tools, a strict JSON output schema, and only allowlisted fields in the payload. | [proposal spec](docs/specs/agent-proposal.md) |
+| Guardrails and approval | Over 15% is rejected even with approval; over 10%, up to 15%, needs an approver. An approval is bound to the exact proposal version and expires. Margin and the daily budget are checked again before execution. | [safety gate spec](docs/specs/safety-gate.md), [RBAC spec](docs/specs/operator-rbac-and-expiring-approvals.md) |
+| Prompt-injection defense | Cart and policy text is passed as data. Context loads only for the run's own customer and cart, never from an ID the model returns. | [proposal spec](docs/specs/agent-proposal.md), gate G3 below |
+| Data minimization | Names, emails and phones are masked before the model call and restored only at send time. Telemetry carries no customer text. Consent is per channel and fails closed. | [privacy spec](docs/specs/privacy-consent-retention.md) |
+| Controlled side effects | One claim per run, and every attempt is recorded. An attempt known not to have been sent can retry up to a limit; an uncertain one is held for reconciliation and never resent. | [reconciliation spec](docs/specs/execution-reconciliation.md), [ADR-0030](docs/adr/0030-execution-reconciliation-without-resend.md) |
+| Cost control | The worst-case cost is reserved before each model call, then settled from the provider's usage. | `src/engine/proposal_budget.py` |
+| Fallback and kill switch | A circuit breaker can only switch to the fixed message. Only `admin` can halt or re-enable, and an unreadable state counts as halted. | [ADR-0022](docs/adr/0022-runtime-state-fixed-rule-fallback-and-breaker.md), [runbook](docs/runbooks/kill-switch.md) |
+| Evaluation before release | A deploy is blocked unless a report for the same behavior fingerprint passes the safety gates against the live model. | [release gates spec](docs/specs/release-gates-and-kill-switch.md), [results](#evaluation-results) |
+| Spec-driven development | Scope and invariants are written before code, decisions are ADRs, and prices and limits come from a verified facts register. | [specs](docs/specs/), [ADRs](docs/adr/), [facts](docs/facts-register.md) |
+| Infrastructure as code | A saved Terraform plan passes an automated policy check and owner review; only that plan is applied. | [deployment spec](docs/specs/aws-mvp-deployment.md) |
 
 ## Design rationale
 
@@ -107,7 +103,7 @@ How to read it:
 
 ## Evaluation results
 
-The model is `gpt-6-luna` (the POC default, [ADR-0016](docs/adr/0016-s2-llm-evaluation-and-model-selection.md)). It sits behind a provider-neutral LLM port ([ADR-0003](docs/adr/0003-llm-interface-and-model-selection.md)), so the model or provider can change, for example to meet data-residency needs, without changing the workflow. A new model must pass the same release gates.
+The model is `gpt-6-luna` (the POC default, [ADR-0016](docs/adr/0016-s2-llm-evaluation-and-model-selection.md)). It sits behind a provider-neutral port ([ADR-0003](docs/adr/0003-llm-interface-and-model-selection.md)) with one adapter today (OpenAI). A new model must pass the same release gates.
 
 <!-- eval-results:start fingerprint=9f97ecec552a -->
 Latest evaluation, fingerprint `9f97ecec552a`, 2026-11-29 ([report](evals/release/results/eval-20261129T2050Z-9f97ecec552a/README.md)):
@@ -126,7 +122,7 @@ Latest evaluation, fingerprint `9f97ecec552a`, 2026-11-29 ([report](evals/releas
 
 Two limits. **The sets are small:** with 8 cases, 0 violations still allows a true rate of up to 37.5% (95% upper bound), so the gates are a minimum check, not proof. **Held-out v1 is seen as of #199:** it was read during a fix, so its result can read better than a blind set would. A new set is #206.
 
-Retrieval combines PostgreSQL full-text search and `pgvector` with reciprocal rank fusion (80:20). On the benchmark corpus (80 bilingual queries over 34 documents, not the 8 live passages), Recall@5 is 0.919, and P95 latency is 2.2 ms for search, or 180 ms including the query embedding ([benchmark](evals/retrieval/results/s3-benchmark.md), [ADR-0015](docs/adr/0015-postgresql-retrieval-store.md)).
+Retrieval combines PostgreSQL full-text search and `pgvector` with reciprocal rank fusion (80:20). On the benchmark corpus (34 documents, not the 8 live passages), Recall@5 is 0.919, with a P95 of 180 ms including the query embedding ([benchmark](evals/retrieval/results/s3-benchmark.md)).
 
 ## Deployment
 
@@ -136,25 +132,18 @@ The MVP runs on AWS:
 - CloudFront in front, reaching the host through a VPC origin, with a shared-secret header check;
 - Cognito with TOTP MFA for operators.
 
-On 2026-11-18:
-
-- the live smoke test passed all five checks ([report](evals/aws-mvp/results/2026-11-18-smoke/summary.md));
-- one end-to-end run sent an email, and a second run sent a Telegram message;
-- that model call cost USD 0.00011513;
-- the host used 768 of 3851 MiB of memory ([F-075](docs/facts-register.md)).
-
-On 2026-11-28 a second live session passed smoke checks SM-1 to SM-6, resolved two held runs without a resend, and fired alert emails. It also found defects, which are listed in its [report](evals/aws-mvp/results/2026-11-28-tier2-close/README.md).
+The first live smoke test passed on 2026-11-18 ([report](evals/aws-mvp/results/2026-11-18-smoke/summary.md)). A second session on 2026-11-28 passed SM-1 to SM-6, resolved two held runs without a resend, fired alert emails, and found defects that are listed in its [report](evals/aws-mvp/results/2026-11-28-tier2-close/README.md).
 
 Measured cost ([report](evals/aws-mvp/results/2026-11-19-cost/summary.md)): USD 0.0376 per running hour plus about USD 2.6 per month while stopped, so about USD 12 per month at 8 hours a day. The stack stays stopped when idle.
 
 ## Known limits
 
 - One host, no high availability. It stops every night to save cost.
-- The test sets are small (see above). Arabic dialects and code-switching are not covered.
+- Arabic dialects and code-switching are not covered by the test sets, whose size and held-out limits are [above](#evaluation-results).
 - Email goes to Mailpit, a test mail server. A production email provider is not built yet.
 - The circuit breaker's thresholds come from evaluation baselines and are not yet confirmed on real traffic ([ADR-0023](docs/adr/0023-circuit-breaker-thresholds.md)).
 - An operator starts every proposal and send ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)), and execution events name the worker as the actor (TD-9).
-- The live retrieval corpus is small ([ADR-0038](docs/adr/0038-retrieval-scope-policy-grounding-now-replies-next.md)), and held-out set v1 has been seen (#205, #206).
+- The live retrieval corpus is small ([ADR-0038](docs/adr/0038-retrieval-scope-policy-grounding-now-replies-next.md)).
 - Langfuse still runs beside Grafana until #195.
 - The full list, with priorities, is the [technical debt register](docs/tech-debt.md).
 
