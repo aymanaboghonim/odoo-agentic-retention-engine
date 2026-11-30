@@ -60,6 +60,28 @@ Revisit when the MVP adds a dedicated release workflow (decision at POC exit, ke
 
 Bootstrap exception: the tooling for these rules is built in Phase 0b. Phase 0a already follows the rules by hand.
 
+The full chain, so any change can be followed both ways: vision pain point or goal, then spec or ADR, issue, commit (`Refs`), PR (`Closes`), evaluation report (when the fingerprint changes), deploy. CI checks the issue, commit and PR links and the deploy's evaluation report. The other links are checked in review.
+
+## Priority
+
+Each open issue has a label, a milestone, and a Priority value on the project board. Priority is impact by urgency:
+
+| Priority | Meaning |
+| :-- | :-- |
+| P1 | Wrong, unsafe or misleading in a real run, or blocks the next milestone step. |
+| P2 | Do it with the next related change. |
+| P3 | Cleanup with no user effect, or work that waits for something else. |
+
+A safety, privacy or money risk is never below P2. Work planned after the MVP goes in the `Post-MVP` milestone. [tech-debt.md](tech-debt.md) uses the same scale. No check enforces this yet (#223).
+
+### Scope and start date
+
+Priority applies from 2026-11-30, the design review (#213), to every issue open on that date and every issue created after it. Issues closed before then are not back-filled.
+
+Until the Tier 2 close, work followed a dependency order: milestones, and an ordered list in STATUS with just-in-time planning (principle 5). One person worked through that list, so the order was the priority and no separate field was kept. With Tier 2 closed, the open work is a set of mostly independent items (live checks, tech debt, documentation, post-MVP spikes). Sequence no longer ranks them, so each needs an explicit priority.
+
+Closed issues keep their original record. A priority assigned after the work is done would describe hindsight, not the decision made then. Their order can be read from STATUS and the linked issues, commits and PRs. Labels and milestones are incomplete on older issues (on 2026-11-30, of 102 closed issues, 19 had no label and 7 had no milestone) and also stay as they are.
+
 ## Long-running work and review outputs
 
 This standard applies across all project phases and domains. It covers benchmarks, evaluations, data preparation, model runs, migrations, and commands that use external services or change state. S3 is the first concrete application, not the scope limit.
