@@ -2,6 +2,8 @@
 
 An engine that runs beside Odoo and follows up on abandoned carts. For each cart, code decides the offer from a fixed discount ladder, and a short message is written in English or Modern Standard Arabic: from a fixed template, or in model mode by an LLM grounded in the shop's policies. A safety gate checks the result, a person approves offers over 10%, and only then is a coupon created in Odoo and the message sent by email or Telegram. In the MVP an operator starts each proposal and each send. Odoo stays the system of record. All data in this repository is synthetic.
 
+**What this project is.** A portfolio project that adds an AI layer to an existing business system without changing that system's code. Odoo Community stands in for the existing system. The point is the engineering: where an LLM helps, what it must never decide, and how to prove it. It is not a replacement for Odoo's own marketing tools, and it has no real customers.
+
 ## At a glance
 
 | Topic | Summary |
@@ -199,6 +201,7 @@ Measured cost ([report](evals/aws-mvp/results/2026-11-19-cost/summary.md)): USD 
 
 ## Known limits
 
+- The default mode uses a fixed template, so the LLM is optional. It becomes central with customer replies (Tier 4).
 - Business impact is not measured: there is no real traffic, and all data is synthetic.
 - One host, no high availability. It stops every night to save cost.
 - Arabic dialects and code-switching are not covered by the test sets, whose size and held-out limits are [above](#evaluation-results).
