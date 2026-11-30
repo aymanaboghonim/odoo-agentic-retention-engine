@@ -14,29 +14,38 @@ An engine that runs beside Odoo and follows up on abandoned carts. For each cart
 ## Run flow (one cart)
 
 ```mermaid
-flowchart TD
-    scan["1: Worker finds abandoned carts<br/>with consent, outside the cooldown"]
-    start(["2: Operator starts a proposal"])
-    offer["3: Code sets the offer<br/>from the discount ladder"]
-    mode{"Mode?"}
-    rag["4a: Retrieve policy passages,<br/>mask data, reserve cost"]
-    llm["4b: LLM drafts the message"]
-    fixed["4: Fixed message,<br/>no LLM call"]
-    gate{"5: Safety gate"}
-    human(["Human review"])
-    stop["Rejected, nothing sent"]
-    exec(["6: Operator starts execution<br/>(exact confirmation)"])
-    act["7: Recheck, create coupon<br/>if any, send once"]
-
-    scan --> start --> offer --> mode
-    mode -- "model" --> rag --> llm --> gate
-    mode -- "fixed or fallback" --> fixed --> gate
-    gate -- "over 10% to 15%" --> human
-    gate -- "over 15%, off the ladder,<br/>margin or budget fails" --> stop
-    gate -- "up to 10%" --> exec
-    human -- "approve" --> exec
-    human -- "reject or expire" --> stop
-    exec --> act
+flowchart TB
+    subgraph prepare["Prepare"]
+        direction LR
+        scan["1: Worker finds<br/>abandoned carts (consent,<br/>outside the cooldown)"]
+        start(["2: Operator starts<br/>a proposal"])
+        offer["3: Code sets the offer<br/>from the discount ladder"]
+        scan --> start --> offer
+    end
+    subgraph draft["Draft"]
+        direction LR
+        mode{"Mode?"}
+        rag["4a: Retrieve policies,<br/>mask data, reserve cost"]
+        llm["4b: LLM drafts<br/>the message"]
+        fixed["4: Fixed message,<br/>no LLM call"]
+        mode -- "model" --> rag --> llm
+        mode -- "fixed or fallback" --> fixed
+    end
+    subgraph decide["Decide and act"]
+        direction LR
+        gate{"5: Safety<br/>gate"}
+        human(["Human review"])
+        exec(["6: Operator starts execution<br/>(exact confirmation)"])
+        act["7: Recheck, create coupon<br/>if any, send once"]
+        stop["Rejected,<br/>nothing sent"]
+        gate -- "up to 10%" --> exec
+        gate -- "over 10% to 15%" --> human
+        gate -- "over 15%, off the ladder,<br/>margin or budget fails" --> stop
+        human -- "approve" --> exec
+        human -- "reject or expire" --> stop
+        exec --> act
+    end
+    prepare --> draft --> decide
 
     linkStyle default stroke:#64748b,stroke-width:2px
     classDef code fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
@@ -49,6 +58,8 @@ flowchart TD
     class start,human,exec person
     class gate safety
     class stop halt
+    classDef phase fill:#f8fafc,stroke:#94a3b8,color:#0f172a
+    class prepare,draft,decide phase
 ```
 
 Key: blue = deterministic code, teal = the only LLM step, yellow = a person acts, red = the safety gate (also deterministic code), red with a thick border = stop, nothing sent. Blue, yellow and red mean the same as in the architecture diagrams. Each run is a row in PostgreSQL with an explicit state machine. Every state change and its audit event are written in one transaction. Effects are claimed and recorded, and an uncertain one is held, never resent. Worker-started execution is the target, not built yet ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)). The structure (C4 context, containers, components, deployment) is in the [architecture overview](docs/architecture/system-overview.md).
