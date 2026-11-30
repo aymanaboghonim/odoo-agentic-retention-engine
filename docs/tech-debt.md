@@ -15,6 +15,7 @@ Known shortcuts and drift. Each item has a reason, a plan and an issue. Add an i
 | TD-9 | Execution events record `actor="worker"` and model proposals `system`, also when an operator started them. | The audit trail names the wrong actor. | Pass the real actor. Part of it is fingerprint-covered. | P2 | #221 |
 | TD-10 | `full_stack_*` and `capacity_proposal` are named by history; `db.py` and `telemetry.py` are over 1,300 lines; `ports.GatedExecutor` is used only by tests. | Harder to navigate. No behavior problem. | Rename or split with #215 and the next planned evaluation. | P3 | #222 |
 | TD-11 | The gate's message check splits on `.`, so `10.5%` is read as `5%` and a valid offer is rejected. | Fails closed. No effect today: the ladder has whole numbers only. | Read decimal percents as one figure. Fingerprint-covered, so do it with the next planned evaluation. | P2 | #226 |
+| TD-12 | Two policy rules are enforced in no path (model, fixed or fallback): allowed local hours, and stating the coupon expiry in the message. The cooldown is checked when a run is created, not before the send. Fixed and fallback proposals record no `policy_sources`. | A message could go out at a wrong hour, or without the coupon terms that the policy requires. Consent and the discount rules are enforced in every path. | Enforce the hours and the cooldown before the send, and state the expiry. Starts with a spec; part of it is fingerprint-covered. | P1 | #227 |
 
 ## Accepted, not debt
 

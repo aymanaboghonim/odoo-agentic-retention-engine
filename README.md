@@ -144,6 +144,7 @@ Measured cost ([report](evals/aws-mvp/results/2026-11-19-cost/summary.md)): USD 
 - The circuit breaker's thresholds come from evaluation baselines and are not yet confirmed on real traffic ([ADR-0023](docs/adr/0023-circuit-breaker-thresholds.md)).
 - An operator starts every proposal and send ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)), and execution events name the worker as the actor (TD-9).
 - The live retrieval corpus is small ([ADR-0038](docs/adr/0038-retrieval-scope-policy-grounding-now-replies-next.md)).
+- Two policy rules are not enforced in code yet, in any mode: allowed local hours, and stating the coupon expiry in the message (TD-12, #227).
 - Langfuse still runs beside Grafana until #195.
 - The full list, with priorities, is the [technical debt register](docs/tech-debt.md).
 
