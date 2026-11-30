@@ -7,6 +7,7 @@ Each diagram has its own key. External systems are outside the engine, even when
 ## C1: System context of the AI Retention Engine
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 18, "rankSpacing": 28, "padding": 8, "diagramPadding": 4}}}%%
 flowchart TB
     subgraph main["System context: AI Retention Engine"]
         direction LR
@@ -58,6 +59,7 @@ In the MVP an operator starts each proposal and each send. C1 shows Grafana Clou
 ## C2: Containers of the AI Retention Engine
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 18, "rankSpacing": 28, "padding": 8, "diagramPadding": 4}}}%%
 flowchart TB
     subgraph main["Containers: AI Retention Engine"]
         direction LR
@@ -123,9 +125,10 @@ A C4 container is a running application or a data store, not a Docker container.
 ## C3: Components of the operator CLI, proposal
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 18, "rankSpacing": 28, "padding": 8, "diagramPadding": 4}}}%%
 flowchart TB
     subgraph main["Components: operator CLI, proposal"]
-        direction TB
+        direction LR
         op(["<b>Marketing operator</b><br/>[Person]"])
         subgraph cli["Operator CLI [Container: Python], model mode"]
             entry["<b>erp_cli</b><br/>[Component]<br/>checks settings, starts the step"]
@@ -183,9 +186,10 @@ The default `--mode fixed` skips retrieval, the budget and the model: `erp_cli` 
 ## C3: Components of the operator CLI, execution
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 18, "rankSpacing": 28, "padding": 8, "diagramPadding": 4}}}%%
 flowchart TB
     subgraph main["Components: operator CLI, execution"]
-        direction TB
+        direction LR
         op(["<b>Marketing operator</b><br/>[Person]"])
         subgraph cli["Operator CLI [Container: Python]"]
             entry["<b>erp_cli</b><br/>[Component]<br/>checks the exact confirmation"]
@@ -243,6 +247,7 @@ The gate, the cart and the recipient are checked again before each effect. Every
 ## C3: Components of the worker
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 18, "rankSpacing": 28, "padding": 8, "diagramPadding": 4}}}%%
 flowchart TB
     subgraph main["Components: worker"]
         direction TB
@@ -299,6 +304,7 @@ The worker never proposes or sends today (TD-8, [ADR-0039](../adr/0039-operator-
 The MVP runs on one ECS-on-EC2 host in a private subnet ([ADR-0019](../adr/0019-aws-ecs-on-ec2-cloud-runtime.md), [ADR-0020](../adr/0020-aws-cloudfront-s3-edge-and-backups.md), [ADR-0024](../adr/0024-mvp-ecs-task-layout-and-cloudfront-origin.md), [ADR-0027](../adr/0027-operator-container-in-core-task.md)). All containers are in one ECS task in bridge mode, so they reach each other by link name. Ports and auth per hop are in [data-connections.md](data-connections.md#aws-mvp-network).
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 18, "rankSpacing": 28, "padding": 8, "diagramPadding": 4}}}%%
 flowchart TB
     subgraph main["Deployment: AWS MVP"]
         direction LR
@@ -367,6 +373,7 @@ Not drawn: the one-shot `initialize` and `model-sync` containers; the `approval-
 ## Target view: Tier 4 (planned, not built)
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 18, "rankSpacing": 28, "padding": 8, "diagramPadding": 4}}}%%
 flowchart TB
     subgraph main["Target view: Tier 4 (planned, not built)"]
         direction LR

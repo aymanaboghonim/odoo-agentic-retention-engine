@@ -8,12 +8,13 @@ An engine that runs beside Odoo and follows up on abandoned carts. For each cart
 | :-- | :-- |
 | **Problem** | An LLM writing customer offers can promise discounts the business can't afford, leak customer data, or follow injected instructions. |
 | **Approach** | Code runs fixed steps. The LLM, when used, is one step with a structured output and no tools. A safety gate in code checks every offer; a person approves offers over 10%, up to 15%. |
-| **Evidence** | Spec-driven: features are specified as invariants, verified by tests, CI checks or live smoke checks ([specs](docs/specs/)). The latest live evaluation passes all five release gates on both bilingual test sets ([report](evals/release/results/eval-20261129T2050Z-9f97ecec552a/README.md)). The AWS stack was last checked live on 2026-11-28, on an earlier commit (`a6854ac`); the evaluated version is not deployed yet. |
+| **Evidence** | Spec-driven: features are specified as invariants, verified by tests, CI checks or live smoke checks ([specs](docs/specs/)). The latest live evaluation passes all five release gates on both bilingual test sets ([report](evals/release/results/eval-20261129T2050Z-9f97ecec552a/README.md)). The live AWS session of 2026-11-28 ran commit `a6854ac`, before this evaluated version ([report](evals/aws-mvp/results/2026-11-28-tier2-close/README.md)); the current deployment state is in [STATUS](docs/STATUS.md). |
 | **Stack** | Python 3.14, FastAPI, PostgreSQL with `pgvector`, OpenAI Responses API, Odoo 19 (JSON-2 API), Terraform, AWS (ECS on EC2, CloudFront, Cognito), OpenTelemetry with Grafana Cloud. |
 
 ## Run flow (one cart)
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 18, "rankSpacing": 28, "padding": 8, "diagramPadding": 4}}}%%
 flowchart TB
     subgraph prepare["Prepare"]
         direction LR
@@ -140,7 +141,7 @@ Measured cost ([report](evals/aws-mvp/results/2026-11-19-cost/summary.md)): USD 
 
 - One host, no high availability. It stops every night to save cost.
 - Arabic dialects and code-switching are not covered by the test sets, whose size and held-out limits are [above](#evaluation-results).
-- Email goes to Mailpit, a test mail server. A production email provider is not built yet.
+- Email goes to Mailpit, a test mail server. A production email provider is Tier 3 work.
 - The circuit breaker's thresholds come from evaluation baselines and are not yet confirmed on real traffic ([ADR-0023](docs/adr/0023-circuit-breaker-thresholds.md)).
 - An operator starts every proposal and send ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)), and execution events name the worker as the actor (TD-9).
 - The live retrieval corpus is small ([ADR-0038](docs/adr/0038-retrieval-scope-policy-grounding-now-replies-next.md)).

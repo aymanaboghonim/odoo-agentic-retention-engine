@@ -105,6 +105,10 @@ This standard applies across all project phases and domains. It covers benchmark
 - Arabic is used only for customer-facing UI and messages, test data, and short optional summaries.
 - Use simple English.
 
+## Claims that expire
+
+A sentence that becomes wrong without an edit ("not deployed yet", "last checked") must not depend on someone remembering to update it. Write a dated fact that stays true, or keep the state in STATUS, which every PR updates. For the README, `scripts/check_readme_claims.py` enforces this for deployment status (CI-9). The README evaluation numbers get their own check in #219.
+
 ## Public repo safety
 
 - The repo is public since 2026-11-19 (#101). Secret scanning (gitleaks) runs in CI, and GitHub secret scanning and push protection are on.
