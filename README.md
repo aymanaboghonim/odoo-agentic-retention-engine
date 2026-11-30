@@ -25,7 +25,7 @@ flowchart TB
     subgraph draft["Draft"]
         direction LR
         mode{"Mode?"}
-        rag["4a: Retrieve policies,<br/>mask data, reserve cost"]
+        rag["4a: Mask data, retrieve<br/>policies, reserve cost"]
         llm["4b: LLM drafts<br/>the message"]
         fixed["4: Fixed message,<br/>no LLM call"]
         mode -- "model" --> rag --> llm
@@ -37,13 +37,14 @@ flowchart TB
         human(["Approver reviews<br/>the offer"])
         exec(["6: Operator runs the execute<br/>command and confirms"])
         act["7: Recheck, create coupon<br/>if any, send once"]
-        stop["Rejected,<br/>nothing sent"]
+        stop["Stopped,<br/>no message sent"]
         gate -- "up to 10%: auto-approved,<br/>no review" --> exec
         gate -- "over 10% to 15%:<br/>needs approval" --> human
-        gate -- "over 15%, off the ladder,<br/>margin or budget fails" --> stop
+        gate -- "LLM refused, over 15%, off the<br/>ladder, margin or budget fails" --> stop
         human -- "approve" --> exec
         human -- "reject or expire" --> stop
         exec --> act
+        act -- "recheck fails" --> stop
     end
     subgraph legend["Key"]
         direction LR
@@ -66,7 +67,13 @@ flowchart TB
     class prepare,draft,decide,legend phase
 ```
 
-Auto-approved means no human decision is needed. In the MVP an operator still runs the send command; worker-owned execution (#220) removes that step. The LLM is one step (green). Everything else is deterministic code or a person. Blue, yellow and red mean the same as in the architecture diagrams, where green is a data store. Each run is a row in PostgreSQL with an explicit state machine. Every state change and its audit event are written in one transaction. Effects are claimed and recorded, and an uncertain one is held, never resent. Worker-started execution is the target, not built yet ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)). The structure (C4 context, containers, components, deployment) is in the [architecture overview](docs/architecture/system-overview.md).
+How to read it:
+
+- **Auto-approved is not auto-sent.** Up to 10%, no human decision is needed. In the MVP an operator still runs the `propose` and `execute` commands, for two reasons: the first sends are supervised, with an exact confirmation of the run and the destination, and worker-owned execution is not built yet. It is the target (#220), and it removes both manual steps for normal traffic ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)).
+- **Two people roles.** The operator runs commands. The approver decides offers over 10%, through an API that checks the role and records who decided.
+- **One LLM step** (green). Everything else is deterministic code or a person. Blue, yellow and red mean the same as in the architecture diagrams, where green is a data store.
+- **State and safety.** Each run is a row in PostgreSQL with an explicit state machine. Every state change and its audit event are written in one transaction. Step 7 repeats the gate and recipient checks before each effect. Effects are claimed and recorded, and an uncertain one is held, never resent. A recheck that fails after the coupon exists leaves the message unsent.
+- **Structure.** The C4 context, containers, components and deployment are in the [architecture overview](docs/architecture/system-overview.md).
 
 ## Engineering practices
 
