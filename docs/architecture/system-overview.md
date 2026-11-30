@@ -1,165 +1,316 @@
 # Architecture overview
 
-Three focused diagrams show the system boundary, runtime containers, and agent execution path. They are Mermaid flowcharts that follow the C4 levels, as selected in [ADR-0011](../adr/0011-flowchart-diagrams-in-mermaid.md).
+The diagrams follow the C4 levels, drawn as Mermaid flowcharts ([ADR-0011](../adr/0011-flowchart-diagrams-in-mermaid.md)), and show what is built today. The rules are in the `architecture-diagrams` skill. The steps of one run, in order, are in the [README run flow](../../README.md#run-flow-one-cart).
 
-## C1: System context
+Key: yellow = person, blue = engine, green = data store, red = safety check, purple = infrastructure, gray = external system. Arrows point from the caller to the callee.
+
+## C1: System context of the AI Retention Engine
 
 ```mermaid
 flowchart LR
-    customer(["Customer"])
-    operator(["Marketing operator"])
-    engine["AI Retention Engine<br/>agentic retention proposals"]
-    odoo[("Odoo<br/>system of record")]
-    channels["Messaging channels<br/>Telegram, email"]
-    llm["LLM provider<br/>selected in S2"]
+    op(["<b>Marketing operator</b><br/>[Person]<br/>starts runs, approves offers"])
+    customer(["<b>Customer</b><br/>[Person]<br/>left a cart behind"])
+    engine["<b>AI Retention Engine</b><br/>[Software system]<br/>proposes and sends<br/>gated cart reminders"]
+    odoo["<b>Odoo 19</b><br/>[Software system]<br/>shop and system of record"]
+    llm["<b>OpenAI</b><br/>[Software system]<br/>drafts the message"]
+    ch["<b>Telegram, Mailpit</b><br/>[Software systems]<br/>message channels"]
+    idp["<b>Amazon Cognito</b><br/>[Software system]<br/>operator sign-in"]
+    obs["<b>Grafana Cloud, Langfuse</b><br/>[Software systems]<br/>telemetry"]
 
-    customer -- "shops" --> odoo
-    odoo -- "abandoned carts" --> engine
-    engine -- "approved actions" --> odoo
-    engine -- "approved messages" --> channels
-    channels --> customer
-    operator -- "reviews proposals / approvals" --> engine
-    engine -- "model calls<br/>synthetic data only" --> llm
+    customer -- "shops and abandons a cart" --> odoo
+    op -- "starts and approves runs" --> engine
+    op -- "signs in" --> idp
+    engine -- "reads carts, creates coupons" --> odoo
+    engine -- "asks for a draft<br/>(tokenized data)" --> llm
+    engine -- "sends messages" --> ch
+    engine -- "verifies tokens" --> idp
+    engine -- "exports metadata" --> obs
+    ch -- "delivers the message" --> customer
 
-    classDef engine fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
-    classDef external fill:#f1f5f9,stroke:#64748b,color:#0f172a
     classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
-    class engine engine
-    class odoo,channels,llm external
-    class customer,operator person
-```
-
-The engine reads from Odoo, proposes retention actions, and sends only approved messages. Proposals that need a human are reviewed by a marketing operator.
-
-## C2: Runtime containers
-
-```mermaid
-flowchart LR
-    odoo[("Odoo")]
-
-    subgraph engine["AI Retention Engine"]
-        worker["Worker<br/>scheduled jobs and run execution"]
-        aidb[("AI database<br/>PostgreSQL")]
-        api["API<br/>FastAPI"]
-    end
-    channels["Messaging channels"]
-    llm["LLM provider<br/>selected in S2"]
-    operator(["Marketing operator"])
-
-    odoo -- "abandoned carts" --> worker
-    worker --> aidb
-    api -- "persist triggers / approvals" --> aidb
-    aidb -- "ready runs" --> worker
-    worker -- "approved business actions" --> odoo
-    worker -- "approved messages" --> channels
-    worker -- "model calls" --> llm
-    operator -- "trigger / approval decision" --> api
-
-    classDef app fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
+    classDef system fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
     classDef data fill:#dcfce7,stroke:#15803d,color:#0f172a
     classDef external fill:#f1f5f9,stroke:#64748b,color:#0f172a
-    classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
-    class api,worker app
-    class aidb data
-    class odoo,channels,llm external
-    class operator person
-```
-
-The API durably records inbound triggers and operator decisions. The worker scans carts, processes all runs, and exclusively performs Odoo writes and message dispatch. It uses the separate AI database to claim work and persist run state.
-
-## Cloud deployment (AWS MVP)
-
-The MVP runs on one ECS-on-EC2 host in a private subnet ([ADR-0019](../adr/0019-aws-ecs-on-ec2-cloud-runtime.md), [ADR-0020](../adr/0020-aws-cloudfront-s3-edge-and-backups.md), [ADR-0024](../adr/0024-mvp-ecs-task-layout-and-cloudfront-origin.md), [ADR-0027](../adr/0027-operator-container-in-core-task.md)). All containers are in one ECS task in bridge mode, so they reach each other by link name, as in the local Compose stack. Ports and auth per hop are in [data-connections.md](data-connections.md#aws-mvp-network).
-
-```mermaid
-flowchart LR
-    person(["Operator<br/>browser or CLI"])
-    cognito["Cognito<br/>managed login, TOTP MFA"]
-    cf["CloudFront"]
-    ui[("S3 UI bucket<br/>private, OAC")]
-    ssm["SSM<br/>Run Command, port forwarding"]
-
-    subgraph host["EC2 t3a.medium, private subnet, no public IPv4"]
-        api["approval-api"]
-        worker["worker"]
-        op["operator<br/>one-off commands"]
-        odoo["Odoo"]
-        odoodb[("odoo-db")]
-        enginedb[("engine-db")]
-        mailpit["Mailpit"]
-    end
-    ext["OpenAI, Telegram<br/>IPv6 egress only"]
-
-    person -- "sign in (PKCE)" --> cognito
-    person -- "HTTPS + bearer token" --> cf
-    cf -- "/*" --> ui
-    cf -- "/api/* VPC origin, X-Origin-Verify" --> api
-    person -- "allowlisted commands" --> ssm --> op
-    api --> enginedb
-    worker --> enginedb
-    worker -- "read-only role" --> odoodb
-    worker -- "JSON-2 API key" --> odoo
-    worker -- "SMTP" --> mailpit
-    odoo --> odoodb
-    worker --> ext
-    op --> enginedb
-    op --> odoo
-
-    classDef app fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
-    classDef data fill:#dcfce7,stroke:#15803d,color:#0f172a
-    classDef external fill:#f1f5f9,stroke:#64748b,color:#0f172a
-    classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
-    class api,worker,op,odoo,mailpit app
-    class odoodb,enginedb,ui data
-    class cognito,cf,ssm,ext external
-    class person person
-```
-
-The only inbound path is CloudFront to the API port. There is no NAT, no Elastic IP, and port 22 is closed. The live smoke checks this ([2026-11-18 report](../../evals/aws-mvp/results/2026-11-18-smoke/summary.md)).
-
-## C3: Components (agent execution path)
-
-```mermaid
-flowchart LR
-    operator(["Marketing operator"])
-
-    subgraph engine["Engine"]
-        api["API<br/>triggers and approvals"]
-        state[("AI database")]
-        worker["Worker<br/>single run executor"]
-        workflow["Agent workflow<br/>explicit state machine"]
-        policy["Policy gate<br/>deterministic rules"]
-        approval["Human approval<br/>when required"]
-        adapters["Integration adapters"]
-    end
-
-    operator -- "trigger / approve / reject" --> api
-    api -- "persist trigger / decision" --> state
-    state -- "ready runs" --> worker
-    worker --> workflow
-    workflow -- "context and model calls" --> adapters
-    workflow -- "proposals" --> policy
-    policy -- "approval required" --> approval
-    approval -- "decision" --> api
-    policy -- "auto-approved or approved" --> adapters
-
-    classDef app fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
     classDef safety fill:#fee2e2,stroke:#b91c1c,color:#0f172a
-    classDef data fill:#dcfce7,stroke:#15803d,color:#0f172a
-    classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
-    class api,worker,workflow,adapters app
-    class policy safety
-    class approval safety
-    class state data
-    class operator person
+    classDef infra fill:#ede9fe,stroke:#6d28d9,color:#0f172a
+    class op,customer person
+    class engine system
+    class odoo,llm,ch,idp,obs external
 ```
 
-The API records triggers and approval decisions. The worker runs every workflow and owns all side effects. The workflow uses adapters for context reads and LLM calls before policy evaluation; only auto-approved or human-approved actions reach adapters for Odoo writes and message dispatch. The external systems are shown in the context and container views.
+In the MVP an operator starts each proposal and each send. Only tokenized data goes to the model, and only metadata goes to telemetry, except tokenized text of synthetic evaluation runs.
+
+## C2: Containers of the AI Retention Engine
+
+```mermaid
+flowchart TB
+    op(["<b>Marketing operator</b><br/>[Person]"])
+    subgraph engine["AI Retention Engine [Software system]"]
+        api["<b>Approval API</b><br/>[Container: FastAPI]<br/>records decisions"]
+        cli["<b>Operator CLI</b><br/>[Container: Python]<br/>proposes and executes one run"]
+        worker["<b>Worker</b><br/>[Container: Python]<br/>scans, expires, reconciles"]
+        db[("<b>Engine database</b><br/>[Container: PostgreSQL, pgvector]<br/>runs, audit, budget, policy index")]
+    end
+    odoodb[("<b>Odoo database</b><br/>[PostgreSQL]")]
+    odoo["<b>Odoo 19</b><br/>[Software system]"]
+    llm["<b>OpenAI</b><br/>[Software system]"]
+    ch["<b>Telegram, Mailpit</b><br/>[Software systems]"]
+
+    op -- "approves or rejects<br/>[HTTPS, OIDC token]" --> api
+    op -- "runs a command<br/>[SSM or local shell]" --> cli
+    api -- "stores decisions [SQL]" --> db
+    cli -- "searches policies, stores<br/>proposals and effects [SQL]" --> db
+    worker -- "creates runs, stores<br/>resolutions [SQL]" --> db
+    worker -- "scans carts<br/>[SQL, read-only]" --> odoodb
+    cli -- "reads the cart<br/>[SQL, read-only]" --> odoodb
+    cli -- "creates coupons [JSON-2]" --> odoo
+    worker -- "checks coupons, deactivates<br/>orphans [JSON-2]" --> odoo
+    worker -- "checks mail evidence<br/>[HTTP, Mailpit only]" --> ch
+    cli -- "requests a draft<br/>[HTTPS]" --> llm
+    cli -- "sends messages<br/>[HTTPS, SMTP]" --> ch
+
+    classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
+    classDef system fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
+    classDef data fill:#dcfce7,stroke:#15803d,color:#0f172a
+    classDef external fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    classDef safety fill:#fee2e2,stroke:#b91c1c,color:#0f172a
+    classDef infra fill:#ede9fe,stroke:#6d28d9,color:#0f172a
+    class op person
+    class api,cli,worker system
+    class db data
+    class odoo,odoodb,llm,ch external
+```
+
+A C4 container is a running application or a data store, not a Docker container. The API, CLI and worker use one code base and one image. The API never reaches Odoo, the channels or the model (BND-1). Telemetry is left out here to keep the diagram readable: all three applications export to Grafana Cloud and, until #195, Langfuse ([deployment](#deployment-aws-mvp)).
+
+## C3: Components of the operator CLI, proposal
+
+```mermaid
+flowchart TB
+    op(["<b>Marketing operator</b><br/>[Person]"])
+    subgraph cli["Operator CLI [Container: Python], model mode"]
+        entry["<b>erp_cli</b><br/>[Component]<br/>checks settings, starts the step"]
+        prop["<b>proposal</b><br/>[Component]<br/>runs the steps, checks the output"]
+        tok["<b>privacy</b><br/>[Component]<br/>masks customer data"]
+        ret["<b>retrieval (RAG)</b><br/>[Component: E5, FTS + pgvector]<br/>finds policy passages"]
+        bud["<b>proposal_budget</b><br/>[Component]<br/>reserves and settles cost"]
+        prov["<b>proposal_provider</b><br/>[Component: Responses API]<br/>LLM adapter, no tools"]
+        gate["<b>policy</b><br/>[Component]<br/>ladder and safety gate"]
+    end
+    db[("<b>Engine database</b><br/>[Container: PostgreSQL]")]
+    llm["<b>OpenAI</b><br/>[Software system]"]
+
+    op -- "propose --mode model" --> entry
+    entry -- "starts one proposal" --> prop
+    prop -- "1: masks request and cart" --> tok
+    prop -- "2: asks for the ladder offer" --> gate
+    prop -- "3: searches policies" --> ret
+    prop -- "4: reserves worst-case cost" --> bud
+    prop -- "5: asks for a draft" --> prov
+    prop -- "6: evaluates the proposal" --> gate
+    prop -- "stores the run and proposal [SQL]" --> db
+    ret -- "queries passages [SQL]" --> db
+    bud -- "locks the budget [SQL]" --> db
+    prov -- "sends the masked payload [HTTPS]" --> llm
+
+    classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
+    classDef system fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
+    classDef data fill:#dcfce7,stroke:#15803d,color:#0f172a
+    classDef external fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    classDef safety fill:#fee2e2,stroke:#b91c1c,color:#0f172a
+    classDef infra fill:#ede9fe,stroke:#6d28d9,color:#0f172a
+    class op person
+    class entry,prop,ret,prov system
+    class tok,bud,gate safety
+    class db data
+    class llm external
+```
+
+The default `--mode fixed` skips retrieval, the budget and the model: `erp_cli` builds a fixed message with the ladder's offer and calls the same gate. The fallback state does the same inside `proposal`. The numbers are the order of the calls.
+
+## C3: Components of the operator CLI, execution
+
+```mermaid
+flowchart TB
+    op(["<b>Marketing operator</b><br/>[Person]"])
+    subgraph cli["Operator CLI [Container: Python]"]
+        entry["<b>erp_cli</b><br/>[Component]<br/>checks the exact confirmation"]
+        exe["<b>execution</b><br/>[Component]<br/>claim, recheck, effects"]
+        gate["<b>policy + gate_ledger</b><br/>[Component]<br/>gate recheck, daily budget"]
+        priv["<b>privacy</b><br/>[Component]<br/>consent, allowlist, unmasking"]
+        oc["<b>odoo</b><br/>[Component: JSON-2, SQL]<br/>cart read, coupon write"]
+        chan["<b>channels</b><br/>[Component]<br/>message adapters"]
+    end
+    db[("<b>Engine database</b><br/>[Container: PostgreSQL]")]
+    odoo["<b>Odoo 19</b><br/>[Software system]"]
+    ext["<b>Telegram, Mailpit</b><br/>[Software systems]"]
+
+    op -- "execute + run ID<br/>+ destination hash" --> entry
+    entry -- "starts one execution" --> exe
+    exe -- "1: reads the cart, rechecks it" --> oc
+    exe -- "2: checks the recipient" --> priv
+    exe -- "3: rechecks the gate" --> gate
+    exe -- "4: claims the run [SQL]" --> db
+    exe -- "5: creates the coupon" --> oc
+    exe -- "6: sends once" --> chan
+    gate -- "reserves the discount [SQL]" --> db
+    oc -- "reads and writes<br/>[SQL read-only, JSON-2]" --> odoo
+    chan -- "delivers [HTTPS, SMTP]" --> ext
+
+    classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
+    classDef system fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
+    classDef data fill:#dcfce7,stroke:#15803d,color:#0f172a
+    classDef external fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    classDef safety fill:#fee2e2,stroke:#b91c1c,color:#0f172a
+    classDef infra fill:#ede9fe,stroke:#6d28d9,color:#0f172a
+    class op person
+    class entry,exe,oc,chan system
+    class gate,priv safety
+    class db data
+    class odoo,ext external
+```
+
+The gate, the cart and the recipient are checked again before each effect. Every effect is recorded before and after it runs, and an uncertain one is held for reconciliation, never resent ([ADR-0030](../adr/0030-execution-reconciliation-without-resend.md)).
+
+## C3: Components of the worker
+
+```mermaid
+flowchart LR
+    subgraph w["Worker [Container: Python]"]
+        loop["<b>full_stack_worker</b><br/>[Component]<br/>scheduled loop"]
+        scan["<b>ErpCartScanner, SyntheticCartScanner</b><br/>[Components]<br/>eligibility and run creation"]
+        br["<b>breaker</b><br/>[Component]<br/>may switch to fallback"]
+        rec["<b>reconcile_stage</b><br/>[Component]<br/>resolves held effects"]
+    end
+    db[("<b>Engine database</b><br/>[Container: PostgreSQL]")]
+    odb[("<b>Odoo database</b><br/>[PostgreSQL]")]
+    odoo["<b>Odoo 19</b><br/>[Software system]"]
+    mail["<b>Mailpit</b><br/>[Software system]"]
+
+    loop -- "scans one page" --> scan
+    loop -- "checks failures" --> br
+    loop -- "every few minutes" --> rec
+    loop -- "expires approvals [SQL]" --> db
+    scan -- "reads carts [SQL, read-only]" --> odb
+    scan -- "creates runs [SQL]" --> db
+    br -- "sets the runtime state [SQL]" --> db
+    rec -- "stores resolutions [SQL]" --> db
+    rec -- "checks coupons, deactivates<br/>orphans [JSON-2]" --> odoo
+    rec -- "searches by Message-ID [HTTP]" --> mail
+
+    classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
+    classDef system fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
+    classDef data fill:#dcfce7,stroke:#15803d,color:#0f172a
+    classDef external fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    classDef safety fill:#fee2e2,stroke:#b91c1c,color:#0f172a
+    classDef infra fill:#ede9fe,stroke:#6d28d9,color:#0f172a
+    class loop,scan,rec system
+    class br safety
+    class db data
+    class odb,odoo,mail external
+```
+
+The worker never proposes or sends today (TD-8, [ADR-0039](../adr/0039-operator-started-execution-in-the-mvp.md)).
+
+## Deployment: AWS MVP
+
+The MVP runs on one ECS-on-EC2 host in a private subnet ([ADR-0019](../adr/0019-aws-ecs-on-ec2-cloud-runtime.md), [ADR-0020](../adr/0020-aws-cloudfront-s3-edge-and-backups.md), [ADR-0024](../adr/0024-mvp-ecs-task-layout-and-cloudfront-origin.md), [ADR-0027](../adr/0027-operator-container-in-core-task.md)). All containers are in one ECS task in bridge mode, so they reach each other by link name. Ports and auth per hop are in [data-connections.md](data-connections.md#aws-mvp-network).
+
+```mermaid
+flowchart LR
+    person(["<b>Operator</b><br/>[Person]"])
+    cognito["<b>Cognito</b><br/>[Infrastructure]<br/>sign-in, TOTP MFA"]
+    ssm["<b>SSM</b><br/>[Infrastructure]<br/>Run Command, port forwarding"]
+    cf["<b>CloudFront</b><br/>[Infrastructure]<br/>HTTPS edge, Langfuse relay"]
+    ui[("<b>S3 UI bucket</b><br/>[Infrastructure]<br/>private, for the Tier 3 UI")]
+    subgraph host["EC2 t3a.medium, private subnet, no public IPv4 [Deployment node] / ECS core task"]
+        api["<b>approval-api</b>"]
+        op["<b>operator</b><br/>runs the CLI"]
+        worker["<b>worker</b>"]
+        db[("<b>engine-db</b>")]
+        erp["<b>odoo, odoo-db</b>"]
+        mail["<b>mailpit</b>"]
+        alloy["<b>alloy</b><br/>host and database metrics"]
+    end
+    ext["<b>OpenAI, Telegram</b><br/>[Software systems]"]
+    graf["<b>Grafana Cloud</b><br/>[Software system]"]
+    lf["<b>Langfuse</b><br/>[Software system]<br/>until #195"]
+
+    person -- "signs in [PKCE]" --> cognito
+    person -- "calls [HTTPS, token]" --> cf
+    person -- "runs commands" --> ssm
+    cf -- "/* [OAC]" --> ui
+    cf -- "/api/* [VPC origin]" --> api
+    cf -- "/lf-otel/* relay [HTTPS]" --> lf
+    ssm -- "docker exec" --> op
+    api -- "[SQL]" --> db
+    api -- "fetches JWKS [HTTPS]" --> cognito
+    worker -- "[SQL]" --> db
+    worker -- "[SQL, JSON-2]" --> erp
+    worker -- "[HTTP]" --> mail
+    op -- "[SQL]" --> db
+    op -- "[SQL, JSON-2]" --> erp
+    op -- "[SMTP, HTTP]" --> mail
+    op -- "calls [HTTPS, IPv6]" --> ext
+    alloy -- "[SQL]" --> db
+    alloy -- "metrics [OTLP]" --> graf
+
+    classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
+    classDef system fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
+    classDef data fill:#dcfce7,stroke:#15803d,color:#0f172a
+    classDef external fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    classDef safety fill:#fee2e2,stroke:#b91c1c,color:#0f172a
+    classDef infra fill:#ede9fe,stroke:#6d28d9,color:#0f172a
+    class person person
+    class api,op,worker,alloy system
+    class db,ui data
+    class erp,mail,ext,graf,lf external
+    class cognito,ssm,cf infra
+```
+
+Not drawn: the one-shot `initialize` and `model-sync` containers; `alloy` also reads `odoo-db`; and `worker`, `approval-api` and `operator` export OTLP to Grafana Cloud directly and to Langfuse through the CloudFront relay (Langfuse is IPv4-only, `F-078`). The only inbound path is CloudFront to the API port. There is no NAT, no Elastic IP, and port 22 is closed. The live smoke checks this ([2026-11-18 report](../../evals/aws-mvp/results/2026-11-18-smoke/summary.md)).
+
+## Target view: Tier 4 (planned, not built)
+
+```mermaid
+flowchart LR
+    customer(["<b>Customer</b><br/>[Person]"])
+    op(["<b>Marketing operator</b><br/>[Person]"])
+    subgraph t4["Tier 4 slices (planned)"]
+        reply["<b>Inbound replies</b><br/>sessions, product and policy RAG,<br/>human handover"]
+        camp["<b>Campaign builder</b><br/>slow products to segments"]
+        copilot["<b>Analytics copilot</b><br/>questions over read-only data"]
+    end
+    core["<b>Today's engine</b><br/>gate, approval, execution"]
+    data[("<b>Read-only Odoo data</b>")]
+
+    customer -- "answers a reminder" --> reply
+    op -- "approves campaigns" --> camp
+    op -- "asks questions" --> copilot
+    reply -- "proposes through the gate" --> core
+    camp -- "proposes through the gate" --> core
+    reply -- "reads products" --> data
+    camp -- "reads sales" --> data
+    copilot -- "guarded queries" --> data
+
+    classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
+    classDef system fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
+    classDef data fill:#dcfce7,stroke:#15803d,color:#0f172a
+    classDef external fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    classDef safety fill:#fee2e2,stroke:#b91c1c,color:#0f172a
+    classDef infra fill:#ede9fe,stroke:#6d28d9,color:#0f172a
+    class customer,op person
+    class core system
+    class reply,camp,copilot infra
+    class data data
+```
+
+Post-MVP, see the [STATUS roadmap](../STATUS.md). Purple = planned. Whatever plans an action, money and side effects stay behind the same gate, approval and execution code.
 
 ## Architecture constraints
 
 - Odoo remains the system of record. The engine reads its database and uses the Odoo API for state changes; AI-owned state is stored separately ([ADR-0001](../adr/0001-odoo-system-of-record-and-ai-database.md)).
-- The API and scheduled worker are entrypoints in one modular monolith; the worker alone executes workflows and side effects ([ADR-0002](../adr/0002-modular-monolith.md), [ADR-0012](../adr/0012-worker-owned-agent-execution.md)). Scheduled jobs are used instead of a streaming platform ([ADR-0004](../adr/0004-batch-over-streaming.md)).
-- The retrieval store is not selected; pgvector and Qdrant remain candidates until spike S3 ([ADR-0006](../adr/0006-retrieval-store-benchmark.md)).
-- The final LLM provider/model follows spike S2 ([ADR-0003](../adr/0003-llm-interface-and-model-selection.md)). Only synthetic data may be sent to cloud services ([ADR-0007](../adr/0007-free-tier-observability.md)).
-- C3 focuses on the internal workflow and adapter boundary. External systems are shown in C1 and C2 to avoid repeating a dense integration map.
+- The API, the worker and the operator CLI are entrypoints in one modular monolith ([ADR-0002](../adr/0002-modular-monolith.md)). In the MVP an operator starts each proposal and execution ([ADR-0039](../adr/0039-operator-started-execution-in-the-mvp.md)); worker-owned execution ([ADR-0012](../adr/0012-worker-owned-agent-execution.md)) is the target (TD-8). Scheduled jobs are used instead of a streaming platform ([ADR-0004](../adr/0004-batch-over-streaming.md)).
+- The retrieval store is PostgreSQL full-text search plus `pgvector` ([ADR-0015](../adr/0015-postgresql-retrieval-store.md)); its scope is [ADR-0038](../adr/0038-retrieval-scope-policy-grounding-now-replies-next.md).
+- The model is `gpt-6-luna`, chosen for the POC ([ADR-0016](../adr/0016-s2-llm-evaluation-and-model-selection.md)), behind a provider-neutral port ([ADR-0003](../adr/0003-llm-interface-and-model-selection.md)). Only synthetic data may be sent to cloud services; the telemetry data rule is in [ADR-0029](../adr/0029-observability-topology-and-telemetry-data-rule.md).
+- Module boundaries are checked in CI (`scripts/check_import_boundaries.py`, [ADR-0028](../adr/0028-explicit-run-state-machine-instead-of-langgraph.md)).
