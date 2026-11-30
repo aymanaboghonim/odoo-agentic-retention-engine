@@ -47,7 +47,7 @@ Odoo version, licence, and what the demo data contains are facts to verify (see 
 ## Approach
 
 - **POC first.** One vertical slice: abandoned cart, then agent, then a policy-grounded message sent by Telegram and email.
-- **MVP second.** Hetzner VPS, domain, Cloudflare Pages UI, R2 storage, WhatsApp adapter, churn next-best-action.
+- **MVP second.** One AWS host (ECS on EC2) behind CloudFront, with Cognito and S3, and no custom domain (ADR-0019, ADR-0020, ADR-0024). WhatsApp, the operator UI and churn next-best-action are Tier 3 of the MVP. An operator starts each proposal and send (ADR-0039).
 - **Architecture.** A modular monolith (API + worker) next to Odoo. Hexagonal inside. See ADR-0002.
 - **Data.** Odoo's database is read-only for us. The AI engine has its own database. See ADR-0001.
 - **Language.** Documents are in English. Arabic is required for customer-facing UI, messages, and test data. Arabic RTL support is not negotiable. See ADR-0008.
@@ -55,7 +55,7 @@ Odoo version, licence, and what the demo data contains are facts to verify (see 
 
 ## Roadmap
 
-See [STATUS.md](STATUS.md) for the live checklist. Phases: 0 repo foundation, 1 spikes, 2 POC, 3 POC exit review and MVP plan.
+See [STATUS.md](STATUS.md) for the live checklist. Phases: 0 repo foundation, 1 spikes, 2 POC, 3 POC exit review and MVP plan, 4 cloud MVP (Tiers 1 to 3). After the MVP: Tier 4, agentic expansion.
 
 ## Acknowledgement
 
