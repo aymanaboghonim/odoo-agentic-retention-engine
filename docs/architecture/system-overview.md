@@ -2,7 +2,7 @@
 
 The diagrams follow the C4 levels, drawn as Mermaid flowcharts ([ADR-0011](../adr/0011-flowchart-diagrams-in-mermaid.md)), and show what is built today. The rules are in the `architecture-diagrams` skill. The steps of one run, in order, are in the [README run flow](../../README.md#run-flow-one-cart).
 
-Key: yellow = person, blue = engine, green = data store, red = safety check, purple = infrastructure, gray = external system. Arrows point from the caller to the callee.
+Key: yellow = person, blue = engine, green = data store, red = safety check, purple = infrastructure, gray = external system (outside the engine, even when it runs on the same host). Arrows point from the caller to the callee.
 
 ## C1: System context of the AI Retention Engine
 
@@ -11,21 +11,23 @@ flowchart LR
     op(["<b>Marketing operator</b><br/>[Person]<br/>starts runs, approves offers"])
     customer(["<b>Customer</b><br/>[Person]<br/>left a cart behind"])
     engine["<b>AI Retention Engine</b><br/>[Software system]<br/>proposes and sends<br/>gated cart reminders"]
-    odoo["<b>Odoo 19</b><br/>[Software system]<br/>shop and system of record"]
-    llm["<b>OpenAI</b><br/>[Software system]<br/>drafts the message"]
-    ch["<b>Telegram, Mailpit</b><br/>[Software systems]<br/>message channels"]
-    idp["<b>Amazon Cognito</b><br/>[Software system]<br/>operator sign-in"]
-    obs["<b>Grafana Cloud, Langfuse</b><br/>[Software systems]<br/>telemetry"]
+    odoo["<b>Odoo 19</b><br/>[External system]<br/>shop and system of record"]
+    llm["<b>OpenAI</b><br/>[External system]<br/>drafts the message"]
+    tg["<b>Telegram</b><br/>[External system]<br/>chat channel"]
+    mail["<b>Mailpit</b><br/>[External system]<br/>test email channel"]
+    idp["<b>Amazon Cognito</b><br/>[External system]<br/>operator sign-in"]
+    obs["<b>Grafana Cloud</b><br/>[External system]<br/>observability"]
 
-    customer -- "shops and abandons a cart" --> odoo
     op -- "starts and approves runs" --> engine
     op -- "signs in" --> idp
     engine -- "reads carts, creates coupons" --> odoo
     engine -- "asks for a draft<br/>(tokenized data)" --> llm
-    engine -- "sends messages" --> ch
+    engine -- "sends messages" --> tg
+    engine -- "sends test emails" --> mail
     engine -- "verifies tokens" --> idp
     engine -- "exports metadata" --> obs
-    ch -- "delivers the message" --> customer
+    tg -- "delivers the message" --> customer
+    customer -- "shops and abandons a cart" --> odoo
 
     classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
     classDef system fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
@@ -35,36 +37,39 @@ flowchart LR
     classDef infra fill:#ede9fe,stroke:#6d28d9,color:#0f172a
     class op,customer person
     class engine system
-    class odoo,llm,ch,idp,obs external
+    class odoo,llm,tg,mail,idp,obs external
 ```
 
-In the MVP an operator starts each proposal and each send. Only tokenized data goes to the model, and only metadata goes to telemetry, except tokenized text of synthetic evaluation runs.
+In the MVP an operator starts each proposal and each send. C1 shows Grafana Cloud only; Langfuse still receives telemetry until #195 removes it (see [deployment](#deployment-aws-mvp)). Only tokenized data goes to the model, and only metadata goes to telemetry, except tokenized text of synthetic evaluation runs.
 
 ## C2: Containers of the AI Retention Engine
 
 ```mermaid
-flowchart TB
+flowchart LR
     op(["<b>Marketing operator</b><br/>[Person]"])
     subgraph engine["AI Retention Engine [Software system]"]
         api["<b>Approval API</b><br/>[Container: FastAPI]<br/>records decisions"]
-        cli["<b>Operator CLI</b><br/>[Container: Python]<br/>proposes and executes one run"]
-        worker["<b>Worker</b><br/>[Container: Python]<br/>scans, expires, reconciles"]
-        db[("<b>Engine database</b><br/>[Container: PostgreSQL, pgvector]<br/>runs, audit, budget, policy index")]
+        db[("<b>Engine database</b><br/>[Container: PostgreSQL, pgvector]<br/>runs, audit, budget,<br/>policy index")]
+        cli["<b>Operator CLI</b><br/>[Container: Python]<br/>proposes and<br/>executes one run"]
+        worker["<b>Worker</b><br/>[Container: Python]<br/>scans, expires,<br/>reconciles"]
     end
-    llm["<b>OpenAI</b><br/>[Software system]"]
-    ch["<b>Telegram, Mailpit</b><br/>[Software systems]"]
-    odoo["<b>Odoo 19</b><br/>[Software system]<br/>shop and its database"]
+    llm["<b>OpenAI</b><br/>[External system]"]
+    tg["<b>Telegram</b><br/>[External system]"]
+    mail["<b>Mailpit</b><br/>[External system]"]
+    odoo["<b>Odoo 19</b><br/>[External system]<br/>shop and its database"]
 
     op -- "approves [HTTPS]" --> api
     op -- "runs a command [SSM]" --> cli
-    api -- "decisions [SQL]" ---> db
-    cli -- "proposals [SQL]" ---> db
-    worker -- "runs [SQL]" ---> db
-    cli -- "drafts [HTTPS]" ---> llm
-    cli -- "sends<br/>[HTTPS, SMTP]" ---> ch
-    cli -- "carts, coupons<br/>[SQL, JSON-2]" ---> odoo
-    worker -- "mail evidence<br/>[HTTP]" ---> ch
-    worker -- "carts, orphans<br/>[SQL, JSON-2]" ---> odoo
+    api -- "stores decisions [SQL]" --> db
+    cli -- "stores proposals [SQL]" --> db
+    worker -- "creates runs [SQL]" --> db
+    db ~~~ llm
+    cli -- "requests drafts [HTTPS]" ----> llm
+    cli -- "sends chats [HTTPS]" ----> tg
+    cli -- "sends email [SMTP]" ----> mail
+    cli -- "reads carts, adds coupons<br/>[SQL, JSON-2]" ----> odoo
+    worker -- "searches mail [HTTP]" ----> mail
+    worker -- "scans carts, ends orphans<br/>[SQL, JSON-2]" ----> odoo
 
     classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
     classDef system fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
@@ -75,7 +80,7 @@ flowchart TB
     class op person
     class api,cli,worker system
     class db data
-    class llm,ch,odoo external
+    class llm,tg,mail,odoo external
 ```
 
 | Arrow | Detail |
@@ -103,7 +108,7 @@ flowchart TB
         gate["<b>policy</b><br/>[Component]<br/>ladder and safety gate"]
     end
     db[("<b>Engine database</b><br/>[Container: PostgreSQL]")]
-    llm["<b>OpenAI</b><br/>[Software system]"]
+    llm["<b>OpenAI</b><br/>[External system]"]
 
     op -- "propose --mode model" --> entry
     entry -- "starts one proposal" --> prop
@@ -147,8 +152,9 @@ flowchart TB
         chan["<b>channels</b><br/>[Component]<br/>message adapters"]
     end
     db[("<b>Engine database</b><br/>[Container: PostgreSQL]")]
-    odoo["<b>Odoo 19</b><br/>[Software system]"]
-    ext["<b>Telegram, Mailpit</b><br/>[Software systems]"]
+    odoo["<b>Odoo 19</b><br/>[External system]"]
+    tg["<b>Telegram</b><br/>[External system]"]
+    mail["<b>Mailpit</b><br/>[External system]"]
 
     op -- "execute + run ID<br/>+ destination hash" --> entry
     entry -- "starts one execution" --> exe
@@ -159,7 +165,8 @@ flowchart TB
     exe -- "6: sends once" --> chan
     gate -- "reserves the discount [SQL]" --> db
     oc -- "reads and writes<br/>[SQL read-only, JSON-2]" --> odoo
-    chan -- "delivers [HTTPS, SMTP]" --> ext
+    chan -- "delivers [HTTPS]" --> tg
+    chan -- "delivers [SMTP]" --> mail
 
     classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
     classDef system fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
@@ -171,7 +178,7 @@ flowchart TB
     class entry,exe,oc,chan system
     class gate,priv safety
     class db data
-    class odoo,ext external
+    class odoo,tg,mail external
 ```
 
 The gate, the cart and the recipient are checked again before each effect. Every effect is recorded before and after it runs, and an uncertain one is held for reconciliation, never resent ([ADR-0030](../adr/0030-execution-reconciliation-without-resend.md)).
@@ -188,8 +195,8 @@ flowchart LR
     end
     db[("<b>Engine database</b><br/>[Container: PostgreSQL]")]
     odb[("<b>Odoo database</b><br/>[PostgreSQL]")]
-    odoo["<b>Odoo 19</b><br/>[Software system]"]
-    mail["<b>Mailpit</b><br/>[Software system]"]
+    odoo["<b>Odoo 19</b><br/>[External system]"]
+    mail["<b>Mailpit</b><br/>[External system]"]
 
     loop -- "scans one page" --> scan
     loop -- "checks failures" --> br
@@ -234,12 +241,13 @@ flowchart LR
         alloy["<b>alloy</b><br/>[Infrastructure]<br/>host and database metrics"]
         subgraph svc["Local services, reached by link name"]
             db[("<b>engine-db</b><br/>[PostgreSQL]")]
-            odoo["<b>odoo, odoo-db</b><br/>[Software system]"]
-            mail["<b>mailpit</b><br/>[Software system]"]
+            odoo["<b>odoo, odoo-db</b><br/>[External system]"]
+            mail["<b>mailpit</b><br/>[External system]"]
         end
     end
-    ext["<b>OpenAI, Telegram</b><br/>[Software systems]"]
-    graf["<b>Grafana Cloud</b><br/>[Software system]"]
+    llm["<b>OpenAI</b><br/>[External system]"]
+    tg["<b>Telegram</b><br/>[External system]"]
+    graf["<b>Grafana Cloud</b><br/>[External system]"]
 
     person -- "signs in [PKCE]" --> cognito
     person -- "calls [HTTPS, token]" --> cf
@@ -247,12 +255,13 @@ flowchart LR
     cf -- "/* [OAC]" --> ui
     cf -- "/api/* [VPC origin]" --> api
     ssm -- "docker exec" --> op
-    api -- "engine-db [SQL]" --> svc
-    op -- "all [SQL,<br/>JSON-2, SMTP]" ---> svc
-    worker -- "all [SQL, JSON-2, HTTP]" --> svc
-    alloy -- "both databases [SQL]" --> svc
-    op -- "[HTTPS, IPv6]" ---> ext
-    alloy -- "metrics [OTLP]" --> graf
+    api -- "uses engine-db [SQL]" --> svc
+    op -- "uses all [SQL,<br/>JSON-2, SMTP]" ---> svc
+    worker -- "uses all [SQL, JSON-2, HTTP]" --> svc
+    alloy -- "reads both databases [SQL]" --> svc
+    op -- "requests drafts [HTTPS]" ---> llm
+    op -- "sends chats [HTTPS]" ---> tg
+    alloy -- "exports metrics [OTLP]" --> graf
 
     classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
     classDef system fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
@@ -263,7 +272,7 @@ flowchart LR
     class person person
     class api,op,worker system
     class db,ui data
-    class odoo,mail,ext,graf external
+    class odoo,mail,llm,tg,graf external
     class cognito,ssm,cf,alloy infra
 ```
 
