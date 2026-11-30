@@ -51,23 +51,20 @@ flowchart TB
         worker["<b>Worker</b><br/>[Container: Python]<br/>scans, expires, reconciles"]
         db[("<b>Engine database</b><br/>[Container: PostgreSQL, pgvector]<br/>runs, audit, budget, policy index")]
     end
-    odoodb[("<b>Odoo database</b><br/>[PostgreSQL]")]
-    odoo["<b>Odoo 19</b><br/>[Software system]"]
     llm["<b>OpenAI</b><br/>[Software system]"]
     ch["<b>Telegram, Mailpit</b><br/>[Software systems]"]
+    odoo["<b>Odoo 19</b><br/>[Software system]<br/>shop and its database"]
 
-    op -- "approves or rejects<br/>[HTTPS, OIDC token]" --> api
-    op -- "runs a command<br/>[SSM or local shell]" --> cli
-    api -- "stores decisions [SQL]" --> db
-    cli -- "searches policies, stores<br/>proposals and effects [SQL]" --> db
-    worker -- "creates runs, stores<br/>resolutions [SQL]" --> db
-    worker -- "scans carts<br/>[SQL, read-only]" --> odoodb
-    cli -- "reads the cart<br/>[SQL, read-only]" --> odoodb
-    cli -- "creates coupons [JSON-2]" --> odoo
-    worker -- "checks coupons, deactivates<br/>orphans [JSON-2]" --> odoo
-    worker -- "checks mail evidence<br/>[HTTP, Mailpit only]" --> ch
-    cli -- "requests a draft<br/>[HTTPS]" --> llm
-    cli -- "sends messages<br/>[HTTPS, SMTP]" --> ch
+    op -- "approves [HTTPS]" --> api
+    op -- "runs a command [SSM]" --> cli
+    api -- "decisions [SQL]" ---> db
+    cli -- "proposals [SQL]" ---> db
+    worker -- "runs [SQL]" ---> db
+    cli -- "drafts [HTTPS]" ---> llm
+    cli -- "sends<br/>[HTTPS, SMTP]" ---> ch
+    cli -- "carts, coupons<br/>[SQL, JSON-2]" ---> odoo
+    worker -- "mail evidence<br/>[HTTP]" ---> ch
+    worker -- "carts, orphans<br/>[SQL, JSON-2]" ---> odoo
 
     classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
     classDef system fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
@@ -78,8 +75,16 @@ flowchart TB
     class op person
     class api,cli,worker system
     class db data
-    class odoo,odoodb,llm,ch external
+    class llm,ch,odoo external
 ```
+
+| Arrow | Detail |
+| :-- | :-- |
+| CLI to engine database | Searches policies; stores proposals, claims and effects. |
+| Worker to engine database | Creates runs, expires approvals, sets the fallback state, stores resolutions. |
+| CLI to Odoo | Reads carts (SQL, read-only role); creates coupons (JSON-2). |
+| Worker to Odoo | Scans carts (SQL, read-only role); checks coupons and deactivates proven orphans (JSON-2). |
+| Worker to Mailpit | Searches mail evidence by Message-ID. The worker does not call Telegram. |
 
 A C4 container is a running application or a data store, not a Docker container. The API, CLI and worker use one code base and one image. The API never reaches Odoo, the channels or the model (BND-1). Telemetry is left out here to keep the diagram readable: all three applications export to Grafana Cloud and, until #195, Langfuse ([deployment](#deployment-aws-mvp)).
 
@@ -126,7 +131,7 @@ flowchart TB
     class llm external
 ```
 
-The default `--mode fixed` skips retrieval, the budget and the model: `erp_cli` builds a fixed message with the ladder's offer and calls the same gate. The fallback state does the same inside `proposal`. The numbers are the order of the calls.
+The default `--mode fixed` skips retrieval, the budget and the model: `erp_cli` builds a fixed message with the ladder's offer and calls the same gate. The fallback state does the same inside `proposal`. The numbers are the order of the calls. Not drawn: `proposal` first reads the cart from Odoo through `odoo` (SQL, read-only).
 
 ## C3: Components of the operator CLI, execution
 
@@ -147,11 +152,10 @@ flowchart TB
 
     op -- "execute + run ID<br/>+ destination hash" --> entry
     entry -- "starts one execution" --> exe
-    exe -- "1: reads the cart, rechecks it" --> oc
+    exe -- "1: rechecks the cart<br/>5: creates the coupon" --> oc
     exe -- "2: checks the recipient" --> priv
     exe -- "3: rechecks the gate" --> gate
     exe -- "4: claims the run [SQL]" --> db
-    exe -- "5: creates the coupon" --> oc
     exe -- "6: sends once" --> chan
     gate -- "reserves the discount [SQL]" --> db
     oc -- "reads and writes<br/>[SQL read-only, JSON-2]" --> odoo
@@ -220,39 +224,34 @@ The MVP runs on one ECS-on-EC2 host in a private subnet ([ADR-0019](../adr/0019-
 flowchart LR
     person(["<b>Operator</b><br/>[Person]"])
     cognito["<b>Cognito</b><br/>[Infrastructure]<br/>sign-in, TOTP MFA"]
-    ssm["<b>SSM</b><br/>[Infrastructure]<br/>Run Command, port forwarding"]
-    cf["<b>CloudFront</b><br/>[Infrastructure]<br/>HTTPS edge, Langfuse relay"]
-    ui[("<b>S3 UI bucket</b><br/>[Infrastructure]<br/>private, for the Tier 3 UI")]
-    subgraph host["EC2 t3a.medium, private subnet, no public IPv4 [Deployment node] / ECS core task"]
-        api["<b>approval-api</b>"]
-        op["<b>operator</b><br/>runs the CLI"]
-        worker["<b>worker</b>"]
-        db[("<b>engine-db</b>")]
-        erp["<b>odoo, odoo-db</b>"]
-        mail["<b>mailpit</b>"]
-        alloy["<b>alloy</b><br/>host and database metrics"]
+    cf["<b>CloudFront</b><br/>[Infrastructure]<br/>HTTPS edge"]
+    ssm["<b>SSM Run Command</b><br/>[Infrastructure]"]
+    ui[("<b>S3 UI bucket</b><br/>[Infrastructure]<br/>for the Tier 3 UI")]
+    subgraph host["EC2 t3a.medium, private subnet, no public IPv4 [Deployment node], one ECS task"]
+        api["<b>approval-api</b><br/>[Container instance]"]
+        op["<b>operator</b><br/>[Container instance]<br/>runs the CLI"]
+        worker["<b>worker</b><br/>[Container instance]"]
+        alloy["<b>alloy</b><br/>[Infrastructure]<br/>host and database metrics"]
+        subgraph svc["Local services, reached by link name"]
+            db[("<b>engine-db</b><br/>[PostgreSQL]")]
+            odoo["<b>odoo, odoo-db</b><br/>[Software system]"]
+            mail["<b>mailpit</b><br/>[Software system]"]
+        end
     end
     ext["<b>OpenAI, Telegram</b><br/>[Software systems]"]
     graf["<b>Grafana Cloud</b><br/>[Software system]"]
-    lf["<b>Langfuse</b><br/>[Software system]<br/>until #195"]
 
     person -- "signs in [PKCE]" --> cognito
     person -- "calls [HTTPS, token]" --> cf
-    person -- "runs commands" --> ssm
+    person -- "runs commands [IAM]" --> ssm
     cf -- "/* [OAC]" --> ui
     cf -- "/api/* [VPC origin]" --> api
-    cf -- "/lf-otel/* relay [HTTPS]" --> lf
     ssm -- "docker exec" --> op
-    api -- "[SQL]" --> db
-    api -- "fetches JWKS [HTTPS]" --> cognito
-    worker -- "[SQL]" --> db
-    worker -- "[SQL, JSON-2]" --> erp
-    worker -- "[HTTP]" --> mail
-    op -- "[SQL]" --> db
-    op -- "[SQL, JSON-2]" --> erp
-    op -- "[SMTP, HTTP]" --> mail
-    op -- "calls [HTTPS, IPv6]" --> ext
-    alloy -- "[SQL]" --> db
+    api -- "engine-db [SQL]" --> svc
+    op -- "all [SQL,<br/>JSON-2, SMTP]" ---> svc
+    worker -- "all [SQL, JSON-2, HTTP]" --> svc
+    alloy -- "both databases [SQL]" --> svc
+    op -- "[HTTPS, IPv6]" ---> ext
     alloy -- "metrics [OTLP]" --> graf
 
     classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
@@ -262,13 +261,13 @@ flowchart LR
     classDef safety fill:#fee2e2,stroke:#b91c1c,color:#0f172a
     classDef infra fill:#ede9fe,stroke:#6d28d9,color:#0f172a
     class person person
-    class api,op,worker,alloy system
+    class api,op,worker system
     class db,ui data
-    class erp,mail,ext,graf,lf external
-    class cognito,ssm,cf infra
+    class odoo,mail,ext,graf external
+    class cognito,ssm,cf,alloy infra
 ```
 
-Not drawn: the one-shot `initialize` and `model-sync` containers; `alloy` also reads `odoo-db`; and `worker`, `approval-api` and `operator` export OTLP to Grafana Cloud directly and to Langfuse through the CloudFront relay (Langfuse is IPv4-only, `F-078`). The only inbound path is CloudFront to the API port. There is no NAT, no Elastic IP, and port 22 is closed. The live smoke checks this ([2026-11-18 report](../../evals/aws-mvp/results/2026-11-18-smoke/summary.md)).
+Not drawn: the one-shot `initialize` and `model-sync` containers; the `approval-api` read of the Cognito public keys (HTTPS); and `worker`, `approval-api` and `operator` export OTLP to Grafana Cloud directly and to Langfuse through the CloudFront relay (Langfuse is IPv4-only, `F-078`). The only inbound path is CloudFront to the API port. There is no NAT, no Elastic IP, and port 22 is closed. The live smoke checks this ([2026-11-18 report](../../evals/aws-mvp/results/2026-11-18-smoke/summary.md)).
 
 ## Target view: Tier 4 (planned, not built)
 
