@@ -45,24 +45,28 @@ flowchart TB
         human -- "reject or expire" --> stop
         exec --> act
     end
+    subgraph legend["Key"]
+        direction LR
+        k1["Code"] ~~~ k2["LLM step"] ~~~ k3(["Person acts"]) ~~~ k4["Safety gate"] ~~~ k5["Stop"]
+    end
     prepare --> draft --> decide
+    decide ~~~ legend
 
-    linkStyle default stroke:#64748b,stroke-width:2px
     classDef code fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
-    classDef model fill:#ccfbf1,stroke:#0f766e,color:#0f172a
+    classDef model fill:#dcfce7,stroke:#15803d,color:#0f172a
     classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
     classDef safety fill:#fee2e2,stroke:#b91c1c,color:#0f172a
     classDef halt fill:#fee2e2,stroke:#b91c1c,color:#0f172a,stroke-width:4px
-    class scan,offer,mode,rag,fixed,act code
-    class llm model
-    class start,human,exec person
-    class gate safety
-    class stop halt
+    class scan,offer,mode,rag,fixed,act,k1 code
+    class llm,k2 model
+    class start,human,exec,k3 person
+    class gate,k4 safety
+    class stop,k5 halt
     classDef phase fill:#f8fafc,stroke:#94a3b8,color:#0f172a
-    class prepare,draft,decide phase
+    class prepare,draft,decide,legend phase
 ```
 
-Key: blue = deterministic code, green = the only LLM step, yellow = a person acts, red = the safety gate (also deterministic code), red with a thick border = stop, nothing sent. Blue, yellow and red mean the same as in the architecture diagrams, where green is a data store. Each run is a row in PostgreSQL with an explicit state machine. Every state change and its audit event are written in one transaction. Effects are claimed and recorded, and an uncertain one is held, never resent. Worker-started execution is the target, not built yet ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)). The structure (C4 context, containers, components, deployment) is in the [architecture overview](docs/architecture/system-overview.md).
+The LLM is one step (green). Everything else is deterministic code or a person. Blue, yellow and red mean the same as in the architecture diagrams, where green is a data store. Each run is a row in PostgreSQL with an explicit state machine. Every state change and its audit event are written in one transaction. Effects are claimed and recorded, and an uncertain one is held, never resent. Worker-started execution is the target, not built yet ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)). The structure (C4 context, containers, components, deployment) is in the [architecture overview](docs/architecture/system-overview.md).
 
 ## Engineering practices
 
