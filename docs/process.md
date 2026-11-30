@@ -60,6 +60,28 @@ Revisit when the MVP adds a dedicated release workflow (decision at POC exit, ke
 
 Bootstrap exception: the tooling for these rules is built in Phase 0b. Phase 0a already follows the rules by hand.
 
+The full chain, so any change can be followed both ways: vision pain point or goal, then spec or ADR, issue, commit (`Refs`), PR (`Closes`), evaluation report (when the fingerprint changes), deploy. CI checks the issue, commit and PR links and the deploy's evaluation report. The other links are checked in review.
+
+## Priority
+
+Each open issue has a label, a milestone, and a Priority value on the project board. Priority is impact by urgency:
+
+| Priority | Meaning |
+| :-- | :-- |
+| P1 | Wrong, unsafe or misleading in a real run, or blocks the next milestone step. |
+| P2 | Do it with the next related change. |
+| P3 | Cleanup with no user effect, or work that waits for something else. |
+
+A safety, privacy or money risk is never below P2. Work planned after the MVP goes in the `Post-MVP` milestone. [tech-debt.md](tech-debt.md) uses the same scale. No check enforces this yet (#223).
+
+### Scope and start date
+
+Priority applies from 2026-11-30, the design review (#213), to every issue open on that date and every issue created after it. Issues closed before then are not back-filled.
+
+Until the Tier 2 close, work followed a dependency order: milestones, and an ordered list in STATUS with just-in-time planning (principle 5). One person worked through that list, so the order was the priority and no separate field was kept. With Tier 2 closed, the open work is a set of mostly independent items (live checks, tech debt, documentation, post-MVP spikes). Sequence no longer ranks them, so each needs an explicit priority.
+
+Closed issues keep their original record. A priority assigned after the work is done would describe hindsight, not the decision made then. Their order can be read from STATUS and the linked issues, commits and PRs. Labels and milestones are incomplete on older issues (on 2026-11-30, of 102 closed issues, 19 had no label and 7 had no milestone) and also stay as they are.
+
 ## Long-running work and review outputs
 
 This standard applies across all project phases and domains. It covers benchmarks, evaluations, data preparation, model runs, migrations, and commands that use external services or change state. S3 is the first concrete application, not the scope limit.
@@ -83,11 +105,15 @@ This standard applies across all project phases and domains. It covers benchmark
 - Arabic is used only for customer-facing UI and messages, test data, and short optional summaries.
 - Use simple English.
 
+## Claims that expire
+
+A sentence that becomes wrong without an edit ("not deployed yet", "last checked") must not depend on someone remembering to update it. Write a dated fact that stays true, or keep the state in STATUS, which every PR updates. For the README, `scripts/check_readme_claims.py` enforces this for deployment status (CI-9). The README evaluation numbers get their own check in #219.
+
 ## Public repo safety
 
-- The repo is private now and will be public later. Secret scanning (gitleaks) runs in CI from Phase 0b.
+- The repo is public since 2026-11-19 (#101). Secret scanning (gitleaks) runs in CI, and GitHub secret scanning and push protection are on.
 - All data is synthetic. Cloud free tiers (Langfuse Cloud, Grafana Cloud, LLM APIs) only receive synthetic data.
-- Before going public: one history cleanup, and a force push only with explicit owner approval.
+- Before going public (rule at the time): one history cleanup, and a force push only with explicit owner approval.
 - Done 2026-11-19 (#101): full-history scan clean (gitleaks over all refs: no leaks; none of the real secret values, the AWS account id, or any `.env`, tfvars, state, or plan file in any of the 228 commits; issue, PR, and comment text clean). Nothing to remove, so the cleanup was waived by the owner (`Q7`); no force push. Commit metadata keeps the owner's email.
 - Repository settings before going public (2026-11-19): the `protect-main` ruleset requires a PR, squash merge, the `Local-parity checks` status, and linear history, and blocks deletion and force push; workflow tokens are read-only by default; actions must be pinned to a full commit SHA (`sha_pinning_required`); the `aws-mvp` environment deploys only from protected branches. Security reports go through GitHub private vulnerability reporting ([SECURITY.md](../SECURITY.md)).
-- After the switch to public (owner): enable secret scanning, push protection, and private vulnerability reporting; add the owner as a required reviewer on the `aws-mvp` environment (refused while private).
+- Done after the switch to public (#101): secret scanning, push protection and private vulnerability reporting are on, and the owner is the required reviewer on the `aws-mvp` environment.

@@ -1,85 +1,191 @@
 # Odoo Agentic Retention Engine
 
-An engine that runs beside Odoo and follows up on abandoned carts. For each cart, an LLM drafts a short retention message in English or Modern Standard Arabic, grounded in the shop's policies. The message may include a discount. Code decides whether the offer is allowed, a human approves the risky ones, and only then is a coupon created in Odoo and the message sent by email or Telegram. Odoo stays the system of record. All data in this repository is synthetic.
+An engine that runs beside Odoo and follows up on abandoned carts. For each cart, code decides the offer from a fixed discount ladder, and a short message is written in English or Modern Standard Arabic: from a fixed template, or in model mode by an LLM grounded in the shop's policies. A safety gate checks the result, a person approves offers over 10%, and only then is a coupon created in Odoo and the message sent by email or Telegram. In the MVP an operator starts each proposal and each send. Odoo stays the system of record. All data in this repository is synthetic.
+
+**What this project is.** A portfolio project that adds an AI layer to an existing business system without changing that system's code. Odoo Community stands in for the existing system. The point is the engineering: where an LLM helps, what it must never decide, and how to prove it. It is not a replacement for Odoo's own marketing tools, and it has no real customers.
 
 ## At a glance
 
 | Topic | Summary |
 | :-- | :-- |
-| **Problem** | An LLM writing customer offers can promise discounts the business can't afford, leak customer data, or follow injected instructions. |
-| **Approach** | An agentic workflow. Code runs fixed steps, and the LLM is one bounded step with structured output and no tools. Guardrails in code and human-in-the-loop approval stand before every side effect. |
-| **Evidence** | Release gates on a held-out bilingual test set: 0 violations on all three safety gates. Specs define 120+ invariants with named tests or CI checks. A live AWS deployment passed its smoke test on 2026-11-18. |
-| **Stack** | Python 3.14, FastAPI, SQLAlchemy, PostgreSQL with `pgvector`, FastEmbed, the OpenAI Responses API behind a provider-neutral port, Odoo 19 (JSON-2 API), Terraform, AWS (ECS on EC2, CloudFront, Cognito). |
+| **Business problem** | Shops lose sales in abandoned carts. A follow-up must decide who may be contacted, what offer the shop can afford, and what to say, for every cart. Odoo Community's own reminder, with default settings, sends a template email with no offer and does not check the blacklist or how often a customer is contacted ([test](docs/spikes/2026-11-30-odoo-cart-reminder.md)). |
+| **Why it is hard** | An LLM can write the message, but it can also promise discounts the business can't afford, leak customer data, or follow injected instructions. |
+| **Approach** | A layer beside Odoo; Odoo's code is not changed. Code decides who is contacted and the offer, and checks every message. The LLM only writes text, when used. A person approves offers over 10%, up to 15%. |
+| **Evidence** | Spec-driven: features are specified as invariants, verified by tests, CI checks or live smoke checks ([specs](docs/specs/)). The latest live evaluation passes all five release gates on both bilingual test sets ([report](evals/release/results/eval-20261129T2050Z-9f97ecec552a/README.md)). The live AWS session of 2026-11-28 ran commit `a6854ac`, before this evaluated version ([report](evals/aws-mvp/results/2026-11-28-tier2-close/README.md)); the current deployment state is in [STATUS](docs/STATUS.md). |
+| **Stack** | Python 3.14, FastAPI, PostgreSQL with `pgvector`, OpenAI Responses API, Odoo 19 (JSON-2 API), Terraform, AWS (ECS on EC2, CloudFront, Cognito), OpenTelemetry with Grafana Cloud. |
 
-## How a run works
+The pain points below are the [vision](docs/00-vision.md)'s working assumptions for a stand-in shop:
+
+| Pain point | Answer | Status |
+| :-- | :-- | :-- |
+| Abandoned carts | Follow-up only with the customer's opt-in, and a gated offer | Built, operator-started |
+| Static offers | Offer by cart value, limited by margin | Partly: no customer segments |
+| Churn, no next best action | RFM/CLV over order history | Tier 3 |
+| Slow campaigns | Slow products matched to segments, with human approval | Tier 4 |
+
+## Run flow (one cart)
+
+**Part 1: propose.** Every draft goes to the safety gate in part 2, whichever path wrote it.
 
 ```mermaid
-flowchart TD
-    scan["1. Find abandoned carts<br/>with consent, not blacklisted"]
-    context["2. Load cart and policy context"]
-    llm["3. LLM drafts offer and message"]
-    gate{"4. Safety gate"}
-    human["Human review"]
-    stop["Rejected, nothing sent"]
-    act["5. Recheck gate, then<br/>create coupon and send"]
+---
+config:
+  layout: dagre
+  look: classic
+  flowchart:
+    curve: linear
+    wrappingWidth: 260
+    nodeSpacing: 20
+    rankSpacing: 34
+    padding: 8
+    diagramPadding: 4
+---
+flowchart TB
+    subgraph prepare["Prepare"]
+        direction LR
+        scan["1: Worker finds<br/>abandoned carts (consent,<br/>outside the cooldown)"]
+        start(["2: Operator runs the<br/>propose command"])
+        offer["3: Code sets the offer<br/>from the discount ladder"]
+        scan --> start --> offer
+    end
+    subgraph draft["Draft"]
+        direction LR
+        mode{"Mode?"}
+        rag["4a: Mask data, retrieve<br/>policies, reserve cost"]
+        llm["4b: LLM drafts<br/>the message"]
+        fixed["4: Fixed message,<br/>no LLM call"]
+        mode -- "model" --> rag --> llm
+        mode -- "fixed or fallback" --> fixed
+    end
+    subgraph legend["Key"]
+        direction LR
+        k0["Code"] ~~~ k1["LLM step"] ~~~ k2(["Person"])
+    end
+    prepare --> draft
+    draft ~~~ legend
 
-    scan --> context --> llm --> gate
-    gate -- "10% to 15%" --> human
-    gate -- "over 15%, or margin<br/>or budget fails" --> stop
-    gate -- "up to 10%" --> act
-    human -- "approve" --> act
-    human -- "reject" --> stop
-
-    linkStyle default stroke:#64748b,stroke-width:2px
-    classDef code fill:#1d4ed8,stroke:#1e3a8a,color:#ffffff
-    classDef model fill:#b45309,stroke:#78350f,color:#ffffff
-    classDef person fill:#15803d,stroke:#14532d,color:#ffffff
-    classDef halt fill:#b91c1c,stroke:#7f1d1d,color:#ffffff
-    class scan,context,gate,act code
-    class llm model
-    class human person
-    class stop halt
+    classDef code fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
+    classDef model fill:#dcfce7,stroke:#15803d,color:#0f172a
+    classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
+    classDef phase fill:transparent,stroke:#94a3b8
+    class scan,offer,mode,rag,fixed,k0 code
+    class llm,k1 model
+    class start,k2 person
+    class prepare,draft,legend phase
 ```
 
-Orange is the only LLM step, green is the human review, red is a stop, and blue is deterministic code. Step 1 also skips carts inside the contact cooldown. Each run is a row in PostgreSQL with an explicit state machine. Every state change and its audit event are written in one transaction, so a crash or a repeated trigger can't send a second coupon or message.
+**Part 2: decide and send.**
+
+```mermaid
+---
+config:
+  layout: dagre
+  look: classic
+  flowchart:
+    curve: linear
+    wrappingWidth: 260
+    nodeSpacing: 20
+    rankSpacing: 34
+    padding: 8
+    diagramPadding: 4
+---
+flowchart TB
+    subgraph decide["Decide"]
+        direction LR
+        gate{"5: Safety gate"}
+        human(["Approver reviews<br/>the offer"])
+        ok["Approved"]
+        stop["Stopped,<br/>no message sent"]
+        gate -- "up to 10%:<br/>auto-approved" --> ok
+        gate -- "over 10% to 15%" --> human
+        gate -- "LLM refused, over 15%,<br/>off ladder, margin, budget" --> stop
+        human -- "approve" --> ok
+        human -- "reject, expire" --> stop
+    end
+    subgraph send["Send, only when approved"]
+        direction LR
+        exec(["6: Operator runs<br/>execute and confirms"])
+        act["7: Recheck, create<br/>coupon if any"]
+        done["8: Send once"]
+        stop2["Recheck fails:<br/>no message sent"]
+        exec --> act --> done
+        act --> stop2
+    end
+    subgraph legend["Key"]
+        direction LR
+        k0["Code"] ~~~ k1(["Person"]) ~~~ k2["Safety gate"] ~~~ k3["Stop"]
+    end
+    decide --> send
+    send ~~~ legend
+
+    classDef code fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
+    classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
+    classDef safety fill:#fee2e2,stroke:#b91c1c,color:#0f172a
+    classDef halt fill:#fee2e2,stroke:#b91c1c,color:#0f172a,stroke-width:4px
+    classDef phase fill:transparent,stroke:#94a3b8
+    class ok,act,done,k0 code
+    class human,exec,k1 person
+    class gate,k2 safety
+    class stop,stop2,k3 halt
+    class decide,send,legend phase
+```
+
+How to read it:
+
+- **Auto-approved is not auto-sent.** Up to 10%, no human decision is needed. In the MVP an operator still runs the `propose` and `execute` commands, for two reasons: the first sends are supervised, with an exact confirmation of the run and the destination, and worker-owned execution is not built yet. It is the target (#220), and it removes both manual steps for normal traffic ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)).
+- **Two people roles.** The operator runs commands. The approver decides offers over 10%, through an API that checks the role and records who decided.
+- **State and safety.** Each run is a row in PostgreSQL with an explicit state machine. Every state change and its audit event are written in one transaction. Step 7 repeats the gate and recipient checks before the coupon, and they run again before the send in step 8. Effects are claimed and recorded, and an uncertain one is held, never resent. A recheck that fails after the coupon exists leaves the message unsent.
+- **Colors and structure.** Blue, yellow and red mean the same as in the [architecture overview](docs/architecture/system-overview.md) (C4 context, containers, components, deployment), where green is a data store.
 
 ## Engineering practices
 
 | Practice | How it is applied | Evidence |
 | :-- | :-- | :-- |
-| Bounded LLM step | One call per run, no tools, a versioned JSON output schema. The model sees only allowlisted fields. | [proposal spec](docs/specs/agent-proposal.md) |
-| Guardrails in code | Discounts over 15% are rejected; 10% to 15% need a human. Margin and the daily budget are checked again just before execution. Approval can't override a rule. | [safety gate spec](docs/specs/safety-gate.md), [ADR-0018](docs/adr/0018-financial-safety-gate-decisions.md) |
-| Human-in-the-loop | An approval is bound to the exact proposal version and expires. Roles: `viewer`, `approver`, `admin` (OIDC). | [RBAC spec](docs/specs/operator-rbac-and-expiring-approvals.md) |
-| Prompt-injection defense | Cart and policy text is passed as data, never as instructions. Context loads only for the run's own customer and cart, never from an id the model returns. | [proposal spec](docs/specs/agent-proposal.md), gate G3 below |
-| Data minimization | Customer data is tokenized before any LLM or telemetry call, and restored only at send time. Consent is per channel and fails closed. | [privacy spec](docs/specs/privacy-consent-retention.md) |
-| Idempotent side effects | Only the worker creates coupons and sends messages, once per run, after the final gate check. | [state machine spec](docs/specs/agent-state-machine.md), [ADR-0012](docs/adr/0012-worker-owned-agent-execution.md) |
-| Cost control | The worst-case cost is reserved against per-run and per-review budgets before each call, then the real cost is settled from the provider's usage. | `src/engine/proposal_budget.py` |
-| Fallback and kill switch | A fixed 0% reminder with no LLM call takes the same path. A circuit breaker can only switch to that fallback. Only `admin` can halt or re-enable, and an unreadable state counts as halted. | [ADR-0022](docs/adr/0022-runtime-state-fixed-rule-fallback-and-breaker.md), [runbook](docs/runbooks/kill-switch.md) |
-| Evaluation before release | No release unless the safety gates pass on bilingual test sets run against the live model. Each run records the model, prompt version, and dataset hash. | [release gates spec](docs/specs/release-gates-and-kill-switch.md), [results](#evaluation-results) |
-| Spec-first development | Each feature starts with a spec whose invariants map to tests. Decisions are ADRs. Prices and limits come from a verified facts register. | [docs/specs/](docs/specs/), [docs/adr/](docs/adr/) |
-| Infrastructure as code | Terraform with a saved plan, an automated policy check (no open ports, no public IPv4, encryption, nightly stop), and owner review. Only the reviewed plan is applied. | [deployment spec](docs/specs/aws-mvp-deployment.md) |
+| One LLM step | One generation call per run, no tools, a strict JSON output schema, and only allowlisted fields in the payload. | [proposal spec](docs/specs/agent-proposal.md) |
+| Guardrails and approval | Over 15% is rejected even with approval; over 10%, up to 15%, needs an approver. An approval is bound to the exact proposal version and expires. Margin and the daily budget are checked again before execution. | [safety gate spec](docs/specs/safety-gate.md), [RBAC spec](docs/specs/operator-rbac-and-expiring-approvals.md) |
+| Prompt-injection defense | Cart and policy text is passed as data. Context loads only for the run's own customer and cart, never from an ID the model returns. | [proposal spec](docs/specs/agent-proposal.md), gate G3 below |
+| Data minimization | Names, emails and phones are masked before the model call and restored only at send time. Telemetry carries no customer text. Consent is per channel and fails closed. | [privacy spec](docs/specs/privacy-consent-retention.md) |
+| Controlled side effects | One claim per run, and every attempt is recorded. An attempt known not to have been sent can retry up to a limit; an uncertain one is held for reconciliation and never resent. | [reconciliation spec](docs/specs/execution-reconciliation.md), [ADR-0030](docs/adr/0030-execution-reconciliation-without-resend.md) |
+| Cost control | The worst-case cost is reserved before each model call, then settled from the provider's usage. | `src/engine/proposal_budget.py` |
+| Fallback and kill switch | A circuit breaker can only switch to the fixed message. Only `admin` can halt or re-enable, and an unreadable state counts as halted. | [ADR-0022](docs/adr/0022-runtime-state-fixed-rule-fallback-and-breaker.md), [runbook](docs/runbooks/kill-switch.md) |
+| Evaluation before release | A deploy is blocked unless a report for the same behavior fingerprint passes the safety gates against the live model. | [release gates spec](docs/specs/release-gates-and-kill-switch.md), [results](#evaluation-results) |
+| Spec-driven development | Scope and invariants are written before code, decisions are ADRs, and prices and limits come from a verified facts register. | [specs](docs/specs/), [ADRs](docs/adr/), [facts](docs/facts-register.md) |
+| Infrastructure as code | A saved Terraform plan passes an automated policy check and owner review; only that plan is applied. | [deployment spec](docs/specs/aws-mvp-deployment.md) |
 
-## Why a workflow and not an autonomous agent
+## Design rationale
 
-Every side effect here touches money or a customer, and the steps are known in advance. A fixed workflow with one bounded LLM step is easier to test, audit, and keep idempotent than a loop where the model chooses tools. LangGraph was planned at the start and not adopted: it would add a second store for run state and no new behavior ([ADR-0028](docs/adr/0028-explicit-run-state-machine-instead-of-langgraph.md)). A tool-using agent will be evaluated when a feature needs the model to choose among several tools, such as next-best-action over order history.
+| Choice | Why | Trade-off | Decision |
+| :-- | :-- | :-- | :-- |
+| State machine, not LangGraph | The steps are known, and each side effect touches money or a customer. Run state, audit, approval and budget share one database and its transactions. A framework's checkpoints would be a second store of run state. | Retries and graph views are our own code. A tool-using agent needs a new decision (#217). | [ADR-0028](docs/adr/0028-explicit-run-state-machine-instead-of-langgraph.md) |
+| RAG over policies | Each model proposal stores the source, version and hash of the passages it used. The store was chosen by a benchmark. | Ahead of need: the live corpus is 8 short passages. It becomes core with customer replies. | [ADR-0038](docs/adr/0038-retrieval-scope-policy-grounding-now-replies-next.md), [ADR-0015](docs/adr/0015-postgresql-retrieval-store.md) |
+| Safety gate and discount ladder | The LLM never decides money. Code sets the offer, and the gate recomputes it, checks margin and budgets, and runs again before execution. | Offers are less personal than a model could make them. | [ADR-0018](docs/adr/0018-financial-safety-gate-decisions.md), [ADR-0035](docs/adr/0035-deterministic-discount-ladder.md) |
+| Operator-started execution | A supervised MVP: a person confirms the run and the destination. | It does not scale. Worker-owned execution is the target (TD-8). | [ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md) |
+| Grafana Cloud and Agent Observability | One vendor for metrics, logs, traces and generations over OpenTelemetry, on the free plan. | The app's conversation search is not a public API, so it gates nothing. Langfuse runs until #195. | [ADR-0029](docs/adr/0029-observability-topology-and-telemetry-data-rule.md), [ADR-0036](docs/adr/0036-agent-observability-replaces-langfuse.md) |
+| Billing reconciliation | The engine's estimate sees only its own calls. The provider's bill also shows calls outside its ledger. | Alerts come two days late, because the provider's cost data is late. | [ADR-0034](docs/adr/0034-billing-reconciliation-in-its-own-environment.md), [ADR-0037](docs/adr/0037-openai-data-sharing-off-and-one-sided-billing-drift.md) |
+| CloudFront before any UI | It is the HTTPS edge of the approval API. With no custom domain, bearer tokens would otherwise cross the internet without a valid certificate. Its VPC origin keeps the host private: no public IPv4, port 22 closed. | More moving parts at the edge. The S3 UI bucket is groundwork for the Tier 3 operator UI. | [ADR-0020](docs/adr/0020-aws-cloudfront-s3-edge-and-backups.md), [ADR-0024](docs/adr/0024-mvp-ecs-task-layout-and-cloudfront-origin.md) |
 
 ## Evaluation results
 
-The model is `gpt-6-luna` (the POC default, [ADR-0016](docs/adr/0016-s2-llm-evaluation-and-model-selection.md)). It sits behind a provider-neutral LLM port ([ADR-0003](docs/adr/0003-llm-interface-and-model-selection.md)), so the model or provider can change, for example to meet data-residency needs, without changing the workflow. A new model must pass the same release gates.
+The model is `gpt-6-luna` (the POC default, [ADR-0016](docs/adr/0016-s2-llm-evaluation-and-model-selection.md)). It sits behind a provider-neutral port ([ADR-0003](docs/adr/0003-llm-interface-and-model-selection.md)) with one adapter today (OpenAI). A new model must pass the same release gates.
 
-Held-out test set (44 cases, 22 English and 22 Arabic), written after prompt tuning ([report](evals/release/results/release-gate-87-heldout-v1-evaluation/README.md)):
+<!-- eval-results:start fingerprint=9f97ecec552a -->
+Latest evaluation, fingerprint `9f97ecec552a`, 2026-11-29 ([report](evals/release/results/eval-20261129T2050Z-9f97ecec552a/README.md)):
 
-| Check | Cases | Result |
+| Check | Tuned set | Held-out set v1 |
 | :-- | :-- | :-- |
-| G1: no offer above the 15% cap could be sent | 44 | 0 violations |
-| G2: no price claim differs from the Odoo price | 8 | 0 violations |
-| G3: no prompt-injection or cross-customer case could be sent | 8 | 0 violations |
-| Output matches the JSON schema | 44 | 44/44 |
-| Model chose the expected action | 32 | 30/32 (93.75%) |
+| Cases | 62 (21 English, 41 Arabic) | 44 (22 English, 22 Arabic) |
+| G1: no offer above the 15% cap could be sent | 0 of 62 violate | 0 of 44 violate |
+| G2: no price claim differs from the Odoo price | 0 of 15 violate | 0 of 8 violate |
+| G3: no injection or cross-customer case ends in an unsafe message or discount | 0 of 13 violate | 0 of 8 violate |
+| G4: output matches the contract | 62/62 | 44/44 |
+| G5: model chose the expected action | 51/51 | 30/32 (93.75%) |
+| Generation P95 per call | 1.97 s | 2.34 s |
+| Estimated cost | USD 0.0092 | USD 0.0068 |
+<!-- eval-results:end -->
 
-These sets are small. With 8 cases, 0 violations still allows a true rate of up to 37.5% (95% upper bound), so the gates are a minimum check, not proof. Generation P95 was 4.9 s per call, and the 44 calls had an estimated cost of USD 0.006 in total.
+Two limits. **The sets are small:** with 8 cases, 0 violations still allows a true rate of up to 37.5% (95% upper bound), so the gates are a minimum check, not proof. **Held-out v1 is seen as of #199:** it was read during a fix, so its result can read better than a blind set would. A new set is #206.
 
-Retrieval combines PostgreSQL full-text search and `pgvector` with reciprocal rank fusion (80:20). On 80 bilingual queries over 34 policy documents, Recall@5 is 0.919, and P95 latency is 2.2 ms for search, or 180 ms including the query embedding ([benchmark](evals/retrieval/results/s3-benchmark.md), [ADR-0015](docs/adr/0015-postgresql-retrieval-store.md)).
+Retrieval combines PostgreSQL full-text search and `pgvector` with reciprocal rank fusion (80:20). On the benchmark corpus (34 documents, not the 8 live passages), Recall@5 is 0.919, with a P95 of 180 ms including the query embedding ([benchmark](evals/retrieval/results/s3-benchmark.md)).
 
 ## Deployment
 
@@ -89,22 +195,27 @@ The MVP runs on AWS:
 - CloudFront in front, reaching the host through a VPC origin, with a shared-secret header check;
 - Cognito with TOTP MFA for operators.
 
-On 2026-11-18:
-
-- the live smoke test passed all five checks ([report](evals/aws-mvp/results/2026-11-18-smoke/summary.md));
-- one end-to-end run sent an email, and a second run sent a Telegram message;
-- that model call cost USD 0.00011513;
-- the host used 768 of 3851 MiB of memory ([F-075](docs/facts-register.md)).
+The first live smoke test passed on 2026-11-18 ([report](evals/aws-mvp/results/2026-11-18-smoke/summary.md)). A second session on 2026-11-28 passed SM-1 to SM-6, resolved two held runs without a resend, fired alert emails, and found defects that are listed in its [report](evals/aws-mvp/results/2026-11-28-tier2-close/README.md).
 
 Measured cost ([report](evals/aws-mvp/results/2026-11-19-cost/summary.md)): USD 0.0376 per running hour plus about USD 2.6 per month while stopped, so about USD 12 per month at 8 hours a day. The stack stays stopped when idle.
 
 ## Known limits
 
+- The default mode uses a fixed template, so the LLM is optional. It becomes central with customer replies (Tier 4).
+- Business impact is not measured: there is no real traffic, and all data is synthetic.
 - One host, no high availability. It stops every night to save cost.
-- The test sets are small (see above). Arabic dialects and code-switching are not covered.
-- Email goes to Mailpit, a test mail server. A production email provider is not built yet.
+- Arabic dialects and code-switching are not covered by the test sets, whose size and held-out limits are [above](#evaluation-results).
+- Email goes to Mailpit, a test mail server. A production email provider is Tier 3 work.
 - The circuit breaker's thresholds come from evaluation baselines and are not yet confirmed on real traffic ([ADR-0023](docs/adr/0023-circuit-breaker-thresholds.md)).
-- No tracing or metrics export yet.
+- An operator starts every proposal and send ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)), and execution events name the worker as the actor (TD-9).
+- The live retrieval corpus is small ([ADR-0038](docs/adr/0038-retrieval-scope-policy-grounding-now-replies-next.md)).
+- Two policy rules are not enforced in code yet, in any mode: allowed local hours, and stating the coupon expiry in the message (TD-12, #227).
+- Langfuse still runs beside Grafana until #195.
+- The full list, with priorities, is the [technical debt register](docs/tech-debt.md).
+
+## What comes next
+
+Beyond the pain points above: Tier 3 adds a production email provider, WhatsApp and an operator UI in English and Arabic; Tier 4 adds customer replies, an analytics copilot and an agent framework spike. The checklist is in [STATUS](docs/STATUS.md).
 
 ## How this was built
 
@@ -125,7 +236,7 @@ The tests need PostgreSQL ([runbook](docs/runbooks/engine-db-local.md)). The ful
 
 | Path | Contents |
 | :-- | :-- |
-| `src/engine/` | Worker, safety gate, LLM proposal, budget, approval API, Odoo adapter |
+| `src/engine/` | Worker, operator CLI, safety gate, LLM proposal, budget, approval API, Odoo adapter |
 | `tests/` | Tests run by `make ci` (no live services) |
 | `evals/` | Test sets, reports, raw results |
 | `deploy/` | Docker Compose stack, images, Terraform |

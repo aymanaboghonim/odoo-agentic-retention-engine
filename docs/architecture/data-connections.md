@@ -7,9 +7,9 @@ Issue: #26. This page lists only connections that accepted ADRs already decide. 
 | From | To | Purpose | Access rule | Decided in |
 | :-- | :-- | :-- | :-- | :-- |
 | Engine | Odoo database | Read abandoned carts and customer history | Read-only database role. Never writes. | [ADR-0001](../adr/0001-odoo-system-of-record-and-ai-database.md) |
-| Worker | Odoo API | Change state: coupon, campaign, cart | Only path that changes Odoo. Odoo applies business rules and taxes. | [ADR-0001](../adr/0001-odoo-system-of-record-and-ai-database.md), [ADR-0012](../adr/0012-worker-owned-agent-execution.md) |
+| Operator CLI, worker | Odoo API | Create a coupon (CLI); deactivate a proven orphan coupon (worker) | Only path that changes Odoo. Worker-owned execution is the target, [ADR-0039](../adr/0039-operator-started-execution-in-the-mvp.md). Odoo applies business rules and taxes. | [ADR-0001](../adr/0001-odoo-system-of-record-and-ai-database.md), [ADR-0012](../adr/0012-worker-owned-agent-execution.md) |
 | Engine | AI database | Features, audit log, idempotency keys, checkpoints, approvals, vector chunks | Separate Postgres container with its own database and role | [ADR-0001](../adr/0001-odoo-system-of-record-and-ai-database.md) |
-| API and worker | Messaging channels | API accepts inbound events; worker sends approved messages | Through `ChannelPort` (Telegram first) and `EmailPort` (Mailpit in the POC). Only the worker dispatches messages. Local S4 transports are in [ADR-0017](../adr/0017-s4-local-channel-transport.md). | [ADR-0013](../adr/0013-poc-channels-and-whatsapp-verification.md), [ADR-0012](../adr/0012-worker-owned-agent-execution.md), [ADR-0017](../adr/0017-s4-local-channel-transport.md) |
+| Operator CLI | Messaging channels | Sends approved messages. There is no inbound customer channel in the flow yet. | Through `ChannelPort` (Telegram first) and `EmailPort` (Mailpit in the POC). In the MVP the operator CLI dispatches ([ADR-0039](../adr/0039-operator-started-execution-in-the-mvp.md)). Local S4 transports are in [ADR-0017](../adr/0017-s4-local-channel-transport.md). | [ADR-0013](../adr/0013-poc-channels-and-whatsapp-verification.md), [ADR-0012](../adr/0012-worker-owned-agent-execution.md), [ADR-0017](../adr/0017-s4-local-channel-transport.md) |
 
 ### Local POC channel transports
 
@@ -17,7 +17,8 @@ Issue: #26. This page lists only connections that accepted ADRs already decide. 
   polling; the adapter rejects a configured webhook rather than changing it.
   The bot token is embedded in the API URL and must not appear in logs or
   errors. Normalized inbound events are handed to the API ingress boundary.
-  Only the worker-owned dispatch path sends Telegram messages. See
+  The S4 test message goes through the worker dispatcher; ERP messages go
+  through the operator CLI ([ADR-0039](../adr/0039-operator-started-execution-in-the-mvp.md)). See
   [F-039](../facts-register.md#f-039) and [ADR-0017](../adr/0017-s4-local-channel-transport.md).
 - Local email uses SMTP to Mailpit at `127.0.0.1:1025`; the Mailpit UI/API is
   `http://127.0.0.1:8025`. Mailpit's defaults do not use SMTP encryption,
@@ -27,7 +28,7 @@ Issue: #26. This page lists only connections that accepted ADRs already decide. 
 - These values and transports apply only to local POC verification. Production
   transport, authentication, and network topology remain undecided.
 | Engine | LLM provider | Model calls | Through one `LLMClient` port. Only synthetic data is sent to cloud; PII is masked first. | [ADR-0003](../adr/0003-llm-interface-and-model-selection.md) |
-| Engine | Retrieval store | Search product and policy text | Through a `Retriever` port. The store is a derived index, never the source of truth. | [ADR-0006](../adr/0006-retrieval-store-benchmark.md) |
+| Operator CLI | Retrieval store | Search policy text (products: Tier 4) | Through a `Retriever` port. The store is a derived index, never the source of truth. | [ADR-0006](../adr/0006-retrieval-store-benchmark.md) |
 | Engine | Observability services | Traces, metrics, logs, LLM traces | Metadata only from an attribute allowlist; no customer identifier or text ([spec](../specs/observability-telemetry.md)). Grafana Cloud over IPv6; Langfuse Cloud through a CloudFront relay from the AWS host (Langfuse has no AAAA, F-078) | [ADR-0029](../adr/0029-observability-topology-and-telemetry-data-rule.md) |
 
 ## AWS MVP network
@@ -43,8 +44,8 @@ Decided in [ADR-0024](../adr/0024-mvp-ecs-task-layout-and-cloudfront-origin.md) 
 | worker, approval-api, operator | engine-db | PostgreSQL 5432 on the task's bridge network | Engine role (password from SSM) |
 | worker, operator | odoo-db | PostgreSQL 5432 on the bridge network | `odoo_ro`, read-only (SM-5) |
 | worker, operator | Odoo | HTTP 8069 on the bridge network, JSON-2 | Named Odoo API key (SSM) |
-| worker, operator | Mailpit | SMTP 1025 on the bridge network | None (synthetic mail only, not published on the host) |
-| worker, operator | OpenAI, Telegram | HTTPS over IPv6 (egress-only internet gateway; no IPv4 internet path) | API key, bot token (SSM) |
+| operator (send), worker and operator (evidence) | Mailpit | SMTP 1025 and HTTP 8025 on the bridge network | None (synthetic mail only, not published on the host) |
+| operator | OpenAI, Telegram | HTTPS over IPv6 (egress-only internet gateway; no IPv4 internet path) | API key, bot token (SSM) |
 | Owner | Odoo UI, Mailpit UI | SSM port forwarding to host ports 18069, 18025 | IAM (SSO); no security group rule |
 
 ## Three data channels
@@ -61,13 +62,13 @@ Each channel has one job. Mixing them is a design error.
 
 - Used only when the engine must change state: create a coupon, register a campaign, or convert a cart.
 - Odoo keeps control of business rules and taxes.
-- Only the worker invokes Odoo write operations. The API records triggers and approvals; the worker claims and processes ready runs ([ADR-0012](../adr/0012-worker-owned-agent-execution.md)).
+- In the MVP the operator CLI creates coupons and the worker only deactivates proven orphan coupons ([ADR-0039](../adr/0039-operator-started-execution-in-the-mvp.md)). The API records decisions and never calls Odoo.
 - Every call goes through the safety gate and approval flow first ([safety-gate.md](../specs/safety-gate.md), [agent-state-machine.md](../specs/agent-state-machine.md)).
 
 ### 3. Retrieval (RAG)
 
-- Finds product descriptions and policy text to ground customer messages.
-- Sits behind the `Retriever` port. pgvector and Qdrant are both candidates until the retrieval benchmark ([ADR-0006](../adr/0006-retrieval-store-benchmark.md)).
+- Finds policy passages to ground model-written messages. Product descriptions come with Tier 4 replies ([ADR-0038](../adr/0038-retrieval-scope-policy-grounding-now-replies-next.md)).
+- Sits behind the `Retriever` port. The store is PostgreSQL full-text search plus `pgvector` ([ADR-0015](../adr/0015-postgresql-retrieval-store.md)), with `intfloat/multilingual-e5-large` embeddings at a pinned revision ([F-007](../facts-register.md)).
 - Indexes are rebuilt from source data. Odoo stays the source of truth.
 
 ## Invariants
@@ -84,5 +85,4 @@ These checks do not exist yet. They are recorded so the matching implementation 
 
 - Production (beyond the single-host MVP) ports, protocols, authentication and network layout remain undecided. The MVP layout is in [AWS MVP network](#aws-mvp-network); local POC channel transport is in [ADR-0017](../adr/0017-s4-local-channel-transport.md).
 - Odoo version is 19.0 and the API type is JSON-2 with a bearer API key, local only so far ([F-001](../facts-register.md), [ADR-0014](../adr/0014-odoo-19-baseline-and-seeding.md)). For the AWS MVP, ports, network layout, and the read-only role are in [AWS MVP network](#aws-mvp-network); production use is still open (Q11).
-- Final LLM provider and model (spike S2) and retrieval store (spike S3).
-- Embedding model. The draft assumes `BAAI/bge-m3` with FastEmbed, which is unverified ([F-007](../facts-register.md)).
+- The production LLM choice. `gpt-6-luna` is the POC choice ([ADR-0016](../adr/0016-s2-llm-evaluation-and-model-selection.md)).

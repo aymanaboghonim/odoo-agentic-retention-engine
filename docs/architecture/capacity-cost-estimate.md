@@ -1,5 +1,7 @@
 # Capacity and cost estimate
 
+> **Historical planning estimate (#29).** It predates the AWS MVP. Current sources: measured cost in [F-076](../facts-register.md) and the [cost report](../../evals/aws-mvp/results/2026-11-19-cost/summary.md), and the host decision in [ADR-0019](../adr/0019-aws-ecs-on-ec2-cloud-runtime.md).
+
 Issue: #29. This is a planning estimate, not a deployment decision or a performance guarantee. Unmeasured resources and unselected services stay unknown rather than being guessed. Prices and limits are snapshots; check the linked official sources before spending.
 
 ## Planning scope
