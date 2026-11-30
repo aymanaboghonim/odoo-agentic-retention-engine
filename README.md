@@ -39,17 +39,19 @@ flowchart TD
     exec --> act
 
     linkStyle default stroke:#64748b,stroke-width:2px
-    classDef code fill:#1d4ed8,stroke:#1e3a8a,color:#ffffff
-    classDef model fill:#b45309,stroke:#78350f,color:#ffffff
-    classDef person fill:#15803d,stroke:#14532d,color:#ffffff
-    classDef halt fill:#b91c1c,stroke:#7f1d1d,color:#ffffff
-    class scan,offer,mode,rag,fixed,gate,act code
+    classDef code fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
+    classDef model fill:#ccfbf1,stroke:#0f766e,color:#0f172a
+    classDef person fill:#fef3c7,stroke:#b45309,color:#0f172a
+    classDef safety fill:#fee2e2,stroke:#b91c1c,color:#0f172a
+    classDef halt fill:#fee2e2,stroke:#b91c1c,color:#0f172a,stroke-width:4px
+    class scan,offer,mode,rag,fixed,act code
     class llm model
     class start,human,exec person
+    class gate safety
     class stop halt
 ```
 
-Orange is the only LLM step, green is a person, red is a stop, and blue is deterministic code. Each run is a row in PostgreSQL with an explicit state machine. Every state change and its audit event are written in one transaction. Effects are claimed and recorded, and an uncertain one is held, never resent. Worker-started execution is the target, not built yet ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)). The structure (C4 context, containers, components, deployment) is in the [architecture overview](docs/architecture/system-overview.md).
+Key: blue = deterministic code, teal = the only LLM step, yellow = a person acts, red = the safety gate (also deterministic code), red with a thick border = stop, nothing sent. Blue, yellow and red mean the same as in the architecture diagrams. Each run is a row in PostgreSQL with an explicit state machine. Every state change and its audit event are written in one transaction. Effects are claimed and recorded, and an uncertain one is held, never resent. Worker-started execution is the target, not built yet ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)). The structure (C4 context, containers, components, deployment) is in the [architecture overview](docs/architecture/system-overview.md).
 
 ## Engineering practices
 
