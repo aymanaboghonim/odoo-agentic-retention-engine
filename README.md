@@ -62,7 +62,7 @@ flowchart TB
     class prepare,draft,decide phase
 ```
 
-Key: blue = deterministic code, teal = the only LLM step, yellow = a person acts, red = the safety gate (also deterministic code), red with a thick border = stop, nothing sent. Blue, yellow and red mean the same as in the architecture diagrams. Each run is a row in PostgreSQL with an explicit state machine. Every state change and its audit event are written in one transaction. Effects are claimed and recorded, and an uncertain one is held, never resent. Worker-started execution is the target, not built yet ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)). The structure (C4 context, containers, components, deployment) is in the [architecture overview](docs/architecture/system-overview.md).
+Key: blue = deterministic code, green = the only LLM step, yellow = a person acts, red = the safety gate (also deterministic code), red with a thick border = stop, nothing sent. Blue, yellow and red mean the same as in the architecture diagrams, where green is a data store. Each run is a row in PostgreSQL with an explicit state machine. Every state change and its audit event are written in one transaction. Effects are claimed and recorded, and an uncertain one is held, never resent. Worker-started execution is the target, not built yet ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)). The structure (C4 context, containers, components, deployment) is in the [architecture overview](docs/architecture/system-overview.md).
 
 ## Engineering practices
 
