@@ -18,7 +18,7 @@ flowchart TB
     subgraph prepare["Prepare"]
         direction LR
         scan["1: Worker finds<br/>abandoned carts (consent,<br/>outside the cooldown)"]
-        start(["2: Operator starts<br/>a proposal"])
+        start(["2: Operator runs the<br/>propose command"])
         offer["3: Code sets the offer<br/>from the discount ladder"]
         scan --> start --> offer
     end
@@ -34,12 +34,12 @@ flowchart TB
     subgraph decide["Decide and act"]
         direction LR
         gate{"5: Safety<br/>gate"}
-        human(["Human review"])
-        exec(["6: Operator starts execution<br/>(exact confirmation)"])
+        human(["Approver reviews<br/>the offer"])
+        exec(["6: Operator runs the execute<br/>command and confirms"])
         act["7: Recheck, create coupon<br/>if any, send once"]
         stop["Rejected,<br/>nothing sent"]
-        gate -- "up to 10%" --> exec
-        gate -- "over 10% to 15%" --> human
+        gate -- "up to 10%: auto-approved,<br/>no review" --> exec
+        gate -- "over 10% to 15%:<br/>needs approval" --> human
         gate -- "over 15%, off the ladder,<br/>margin or budget fails" --> stop
         human -- "approve" --> exec
         human -- "reject or expire" --> stop
@@ -47,7 +47,7 @@ flowchart TB
     end
     subgraph legend["Key"]
         direction LR
-        k1["Code"] ~~~ k2["LLM step"] ~~~ k3(["Person acts"]) ~~~ k4["Safety gate"] ~~~ k5["Stop"]
+        k1["Code"] ~~~ k2["LLM step"] ~~~ k3(["Person"]) ~~~ k4["Safety gate"] ~~~ k5["Stop"]
     end
     prepare --> draft --> decide
     decide ~~~ legend
@@ -62,11 +62,11 @@ flowchart TB
     class start,human,exec,k3 person
     class gate,k4 safety
     class stop,k5 halt
-    classDef phase fill:#f8fafc,stroke:#94a3b8,color:#0f172a
+    classDef phase fill:transparent,stroke:#94a3b8
     class prepare,draft,decide,legend phase
 ```
 
-The LLM is one step (green). Everything else is deterministic code or a person. Blue, yellow and red mean the same as in the architecture diagrams, where green is a data store. Each run is a row in PostgreSQL with an explicit state machine. Every state change and its audit event are written in one transaction. Effects are claimed and recorded, and an uncertain one is held, never resent. Worker-started execution is the target, not built yet ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)). The structure (C4 context, containers, components, deployment) is in the [architecture overview](docs/architecture/system-overview.md).
+Auto-approved means no human decision is needed. In the MVP an operator still runs the send command; worker-owned execution (#220) removes that step. The LLM is one step (green). Everything else is deterministic code or a person. Blue, yellow and red mean the same as in the architecture diagrams, where green is a data store. Each run is a row in PostgreSQL with an explicit state machine. Every state change and its audit event are written in one transaction. Effects are claimed and recorded, and an uncertain one is held, never resent. Worker-started execution is the target, not built yet ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)). The structure (C4 context, containers, components, deployment) is in the [architecture overview](docs/architecture/system-overview.md).
 
 ## Engineering practices
 

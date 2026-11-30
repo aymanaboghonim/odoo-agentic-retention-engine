@@ -19,10 +19,10 @@ C4 levels drawn as Mermaid `flowchart` diagrams ([ADR-0011](../../../docs/adr/00
 
 ## Notation
 
-- Heading: diagram type and scope. Below the diagram: a key for every color used.
+- Heading: diagram type and scope. Inside the diagram: one titled outer subgraph, and under it a `Key` subgraph with one box per color used, linked with `~~~`, so it shows in fullscreen. Do not set `linkStyle default` (it makes `~~~` links visible). Give subgraphs a transparent fill, and check the light and dark themes.
 - Element: `"<b>Name</b><br/>[Type: technology]<br/>short purpose"`. People and software systems need no technology. Types: `[Person]`, `[Software system]` (ours), `[External system]`, `[Container: ...]`, `[Component]`. One element per system.
 - Arrow: one direction, from the caller, with a verb and the protocol, for example `reads carts<br/>[SQL, read-only]`.
-- `flowchart LR` or `TB`, about ten nodes. Split before it gets crowded.
+- `flowchart TB` with `direction LR` or `TB` in the outer subgraph, about ten nodes. Split before it gets crowded.
 - Planned parts never mix with built ones. Put them in a separate diagram whose title says "planned, not built".
 
 ## Check before you commit
