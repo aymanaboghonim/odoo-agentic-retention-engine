@@ -1,0 +1,146 @@
+{
+ "meta": {
+  "issue": 182,
+  "date": "2026-12-01",
+  "commit": "16f6fe0",
+  "core_revision": 18,
+  "fingerprint": "9f97ecec552a",
+  "deploy_run": 46440528009,
+  "started_utc": "06:38:58",
+  "ready_utc": "06:48:02",
+  "start_seconds": 544,
+  "stop_requested_utc": "08:56:47",
+  "running_hours_estimate": 2.3
+ },
+ "smoke": {
+  "SM-1": "pass",
+  "SM-2": "pass",
+  "SM-3": "pass",
+  "SM-4": "pass",
+  "SM-5": "pass",
+  "SM-6": "pass",
+  "sm6_telemetry_check_s": 4.1
+ },
+ "issue_179": {
+  "getaddrinfo_order": "6 IPv6 then 6 IPv4",
+  "first_authenticated_total_s": 1.81,
+  "first_authenticated_server_span_ms": 159,
+  "next_two_total_s": [
+   0.49,
+   0.52
+  ],
+  "cloudfront_504": false,
+  "server_span_ms_in_133": 30080
+ },
+ "issue_178": {
+  "primed_at_zero": true,
+  "stack_series_running": 378,
+  "stack_series_133": 313,
+  "aws_mvp_series_running": 244,
+  "aws_mvp_series_133": 98,
+  "fire_tests": {
+   "plan_on": "d69a93ec5c09",
+   "plan_off": "4bcfe0864c4e",
+   "reconcile_unverified_utc": "07:54:50",
+   "telemetry_cap_utc": "07:54:50",
+   "held_effects_utc": "07:55:50",
+   "emails": "all three received (owner)"
+  }
+ },
+ "issue_180": {
+  "langfuse_exported": 3,
+  "langfuse_failed": 0,
+  "langfuse_observations": 3,
+  "generation": {
+   "model": "gpt-6-luna",
+   "input_tokens": 739,
+   "output_tokens": 72
+  }
+ },
+ "issue_193": {
+  "agent_observability_generations": 1,
+  "model": "gpt-6-luna",
+  "input_tokens": 739,
+  "output_tokens": 72,
+  "agent": "aorte-proposal",
+  "trace_id_equals_run_id": true,
+  "cost_engine_rates_usd": 0.000128375,
+  "cost_grafana_rate_card_usd": 0.00011
+ },
+ "issue_177": {
+  "run_a": {
+   "id": "b4bd7f11",
+   "mode": "model",
+   "cart_total": 750,
+   "cost": 500,
+   "percent": 15,
+   "gate": "needs_approval",
+   "state": "completed",
+   "coupon": {
+    "percent": 15,
+    "active": true,
+    "expires": "2026-12-08"
+   },
+   "mailpit_messages": 1,
+   "attempts_per_effect": 1
+  },
+  "run_b": {
+   "id": "a609a5da",
+   "mode": "fixed",
+   "percent": 15,
+   "mailpit_paused_utc": "08:48:23",
+   "unpaused_utc": "08:48:38",
+   "held_utc": "08:48:36",
+   "resolved_utc": "08:52:11",
+   "resolution": "message_not_sent",
+   "evidence": "absent",
+   "actor": "reconciler",
+   "coupon_active": false,
+   "mailpit_messages": 1,
+   "attempts_per_effect": 1,
+   "counter_increase": 1.03,
+   "counter_raw": 1
+  }
+ },
+ "held_alert_real": {
+  "held_utc": "08:48:36",
+  "firing_utc": "08:50:50",
+  "emails": "firing 10:51 and resolved 10:56 Cairo (owner)"
+ },
+ "after": {
+  "held": 0,
+  "runtime_state": "active",
+  "alert_test_mode": false,
+  "consent_49_50": "revoked"
+ },
+ "grafana_knowledge_graph": {
+  "app_version": "1.37.0",
+  "own_series": 274,
+  "stack_series_late_session": 605,
+  "service_namespace_series": 0
+ },
+ "cost_usd_estimate": {
+  "instance": 0.09,
+  "llm": 0.000128
+ },
+ "issues_created": [
+  229,
+  230,
+  231,
+  232,
+  233
+ ],
+ "stop_false_alert": {
+  "rule": "Runtime state is not active",
+  "engine_db_stopped_utc": "08:56:48",
+  "halted_sample_utc": "08:56:48",
+  "last_active_sample_utc": "08:56:24",
+  "expression_true_utc": [
+   "08:57:00",
+   "09:01:30"
+  ],
+  "inactive_again_by_utc": "09:05:37",
+  "email": "received (owner)",
+  "runtime_state_before_stop": "active"
+ }
+}

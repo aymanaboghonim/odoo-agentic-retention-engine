@@ -114,6 +114,23 @@ Owner decisions (2026-11-17): the model comes through the S3 backups bucket; cha
    3. Open the printed authorize URL in the same tab and sign in as the next user with password and TOTP.
    4. Check that the `groups=[...]` the helper prints matches the user. If it does not, delete the token file and repeat.
 
+   **On WSL2, use a browser inside WSL** (#182, 2026-12-01). The login page hangs after the TOTP code when the Windows browser cannot reach the helper: the helper listens on `127.0.0.1`, Windows tries `::1` first for `localhost`, and a request to `::1:8765` timed out while `127.0.0.1:8765` answered. Why it worked in earlier sessions is unknown. A browser inside WSL reaches `localhost`. It needs WSLg (`/mnt/wslg/.X11-unix/X0` exists) and a Linux browser (here Playwright's Chromium). A new profile per user means no logout step:
+
+   ```bash
+   CHROME=$(ls ~/.cache/ms-playwright/chromium-*/*/chrome | tail -1)
+   DOMAIN=$(terraform -chdir=deploy/terraform/mvp output -raw cognito_login_domain)
+   CLIENT=$(terraform -chdir=deploy/terraform/mvp output -raw cognito_client_id)
+   login() {   # login viewer | login approver
+     local prof; prof=$(mktemp -d)
+     DISPLAY=:0 BROWSER="$CHROME --no-first-run --user-data-dir=$prof %s &" \
+       uv run --no-sync python scripts/cognito_login.py --timeout 420 \
+       --domain "$DOMAIN" --client-id "$CLIENT" --out ~/.config/aorte/"$1".token
+     pkill -f "user-data-dir=$prof"; sleep 1; rm -rf "$prof"
+   }
+   ```
+
+   Run `login` in an interactive terminal and do not pipe its output: the open browser keeps the pipe open and the command waits for it. Port 8765 must be free (stop an older helper with Ctrl+C). Check `groups=[...]` as above.
+
    Access tokens last 15 minutes. Get both tokens just before the smoke (step 10) needs them.
 
 9. Operator commands (ADR-0027: `docker exec` in the core task's `operator` container over SSM): policies, then fixtures (the preflight first):
@@ -150,6 +167,13 @@ Owner decisions (2026-11-17): the model comes through the S3 backups bucket; cha
     | `propose` only: `PROPOSAL_INPUT_TOKEN_LIMIT`, `PROPOSAL_OUTPUT_TOKEN_LIMIT`, `PROPOSAL_REVIEW_ID` | `4000`, `8192`, a review id |
 
     `exec` refuses `--env` names that end in `_KEY`, `_TOKEN`, `_PASSWORD`, `_SECRET`, or `_PEPPER`; secrets come only from SSM through the task definition.
+
+    A cart gets at most one run, ever (#232), so a later session needs new carts. `scripts/erp_session_carts.py` creates two synthetic customers with one cart each through a port forward to Odoo (18069). It writes nothing without `--confirmed-synthetic`, and refuses an Odoo without our fixtures. Then grant consent per customer with `privacy_cli consent grant`, and revoke it at the end:
+
+    ```bash
+    aws ssm start-session --target <instance-id> --document-name AWS-StartPortForwardingSession --parameters portNumber=18069,localPortNumber=18069
+    PYTHONPATH=src:. uv run --no-sync python -m scripts.erp_session_carts --api-key-file ~/.config/aorte/odoo-api-key
+    ```
 
 12. Cost allocation tag (**owner** approves; billing setting). The `Project` key appears in Billing about a day after tagged resources exist, and activation applies only to cost from then on:
 
