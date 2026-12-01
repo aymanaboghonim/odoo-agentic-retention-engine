@@ -63,6 +63,8 @@ Fire tests (in the #133 session, stack running, deployed from `main`):
 
 Results of 2026-11-28 (#133, [report](../../evals/aws-mvp/results/2026-11-28-tier2-close/README.md)): "Worker reports no data" fired about 11 minutes after the pause (5 minutes `for` plus about 5 minutes until the paused worker's last samples go stale); "Runtime state is not active" fired about 2 minutes after the change; "Held effects above 0" fired for real held runs and in test mode. "Held run closed unverified" and "Telemetry dropped at the daily cap" could not fire, even in test mode, because their counters had no series before the first event; since #178 the counters start at 0, so re-run their fire tests after the next deploy. Emails arrived for the rules that fired.
 
+Results of 2026-12-01 (#182, [report](../../evals/aws-mvp/results/2026-12-01-ladder-session/README.md)): in test mode (plans `d69a93ec5c09` on, `4bcfe0864c4e` off, both applied, no drift) "Held run closed unverified" and "Telemetry dropped at the daily cap" fired for the first time, 17 s after the apply ended, and "Held effects above 0" fired with them; all three emails arrived. Outside test mode "Held effects above 0" fired for a real held run 2 min 14 s after the hold, and resolved. "Worker scan is stale" was not tested again. The stop itself fired "Runtime state is not active": the database stops before the worker, so the worker's last sample reads `halted` (fail closed). After a stop this email is a known false alert when it arrives within about 10 minutes and the stack is stopped; check `status` and treat any other one as real.
+
 After the stack is stopped, wait at least 10 minutes and confirm that no rule fires.
 
 ## Teardown

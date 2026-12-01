@@ -11,7 +11,7 @@ An engine that runs beside Odoo and follows up on abandoned carts. For each cart
 | **Business problem** | Shops lose sales in abandoned carts. A follow-up must decide who may be contacted, what offer the shop can afford, and what to say, for every cart. Odoo Community's own reminder, with default settings, sends a template email with no offer and does not check the blacklist or how often a customer is contacted ([test](docs/spikes/2026-11-30-odoo-cart-reminder.md)). |
 | **Why it is hard** | An LLM can write the message, but it can also promise discounts the business can't afford, leak customer data, or follow injected instructions. |
 | **Approach** | A layer beside Odoo; Odoo's code is not changed. Code decides who is contacted and the offer, and checks every message. The LLM only writes text, when used. A person approves offers over 10%, up to 15%. |
-| **Evidence** | Spec-driven: features are specified as invariants, verified by tests, CI checks or live smoke checks ([specs](docs/specs/)). The latest live evaluation passes all five release gates on both bilingual test sets ([report](evals/release/results/eval-20261129T2050Z-9f97ecec552a/README.md)). The live AWS session of 2026-11-28 ran commit `a6854ac`, before this evaluated version ([report](evals/aws-mvp/results/2026-11-28-tier2-close/README.md)); the current deployment state is in [STATUS](docs/STATUS.md). |
+| **Evidence** | Spec-driven: features are specified as invariants, verified by tests, CI checks or live smoke checks ([specs](docs/specs/)). The latest live evaluation passes all five release gates on both bilingual test sets ([report](evals/release/results/eval-20261129T2050Z-9f97ecec552a/README.md)). The live AWS session of 2026-12-01 ran commit `16f6fe0`, with this evaluated version ([report](evals/aws-mvp/results/2026-12-01-ladder-session/README.md)); the current deployment state is in [STATUS](docs/STATUS.md). |
 | **Stack** | Python 3.14, FastAPI, PostgreSQL with `pgvector`, OpenAI Responses API, Odoo 19 (JSON-2 API), Terraform, AWS (ECS on EC2, CloudFront, Cognito), OpenTelemetry with Grafana Cloud. |
 
 The pain points below are the [vision](docs/00-vision.md)'s working assumptions for a stand-in shop:
@@ -195,7 +195,7 @@ The MVP runs on AWS:
 - CloudFront in front, reaching the host through a VPC origin, with a shared-secret header check;
 - Cognito with TOTP MFA for operators.
 
-The first live smoke test passed on 2026-11-18 ([report](evals/aws-mvp/results/2026-11-18-smoke/summary.md)). A second session on 2026-11-28 passed SM-1 to SM-6, resolved two held runs without a resend, fired alert emails, and found defects that are listed in its [report](evals/aws-mvp/results/2026-11-28-tier2-close/README.md).
+The first live smoke test passed on 2026-11-18 ([report](evals/aws-mvp/results/2026-11-18-smoke/summary.md)). A second session on 2026-11-28 passed SM-1 to SM-6, resolved two held runs without a resend, fired alert emails, and found defects that are listed in its [report](evals/aws-mvp/results/2026-11-28-tier2-close/README.md). A third session on 2026-12-01 passed SM-1 to SM-6. One approved run with a 15% offer created its Odoo coupon and sent one test email. A second run, with the mail server paused, was held, resolved without a resend, and had its coupon deactivated ([report](evals/aws-mvp/results/2026-12-01-ladder-session/README.md)).
 
 Measured cost ([report](evals/aws-mvp/results/2026-11-19-cost/summary.md)): USD 0.0376 per running hour plus about USD 2.6 per month while stopped, so about USD 12 per month at 8 hours a day. The stack stays stopped when idle.
 
@@ -208,6 +208,7 @@ Measured cost ([report](evals/aws-mvp/results/2026-11-19-cost/summary.md)): USD 
 - Email goes to Mailpit, a test mail server. A production email provider is Tier 3 work.
 - The circuit breaker's thresholds come from evaluation baselines and are not yet confirmed on real traffic ([ADR-0023](docs/adr/0023-circuit-breaker-thresholds.md)).
 - An operator starts every proposal and send ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)), and execution events name the worker as the actor (TD-9).
+- The worker scans real Odoo carts only with `SCAN_MODE=erp`. The AWS configuration leaves it at the default (`synthetic` review carts), so an operator also runs the cart scan there.
 - The live retrieval corpus is small ([ADR-0038](docs/adr/0038-retrieval-scope-policy-grounding-now-replies-next.md)).
 - Two policy rules are not enforced in code yet, in any mode: allowed local hours, and stating the coupon expiry in the message (TD-12, #227).
 - Langfuse still runs beside Grafana until #195.
