@@ -17,6 +17,7 @@ from engine.policy import (
     Outcome,
     Reason,
     evaluate,
+    message_discount_problem,
 )
 from engine.ports import GatedExecutor
 
@@ -235,6 +236,35 @@ def test_unsupported_discount_claim_in_message_is_rejected() -> None:
     assert ok.outcome is Outcome.AUTO_APPROVE
     refusal = decide(proposal(None, customer_message="I can't offer 20% off this cart."))
     assert refusal.outcome is Outcome.AUTO_APPROVE
+
+
+@pytest.mark.parametrize(
+    ("message", "percent", "allowed"),
+    [
+        ("You get 10.5% off.", "10.5", True),
+        ("You get 10,5% off.", "10.5", True),
+        ("You get 10.0% off.", "10", True),
+        ("لديك خصم ١٠٫٥٪ على السلة.", "10.5", True),
+        ("لديك خصم ٪١٠ على السلة.", "10", True),
+        ("Your cart waits.10% off", "10", True),
+        ("3 lamps, 10% off, 2 left.", "10", True),
+        ("You get 10% off 12 lamps.", "10", True),
+        # The last digits alone are the approved percent: the old split accepted these.
+        ("You get 10.5% off.", "5", False),
+        ("You get 10,5% off.", "5", False),
+        ("You get 10.5 percent off.", "5", False),
+        ("لديك خصم ١٠٫٥٪ على السلة.", "5", False),
+        ("لديك خصم ١٠،٥٪ على السلة.", "5", False),
+        ("لديك خصم ٪١٥ على السلة.", "5", False),
+        ("You get %15 off.", "5", False),
+        ("You get 5% off. Or 10.5% off.", "5", False),
+        ("You get 1,005% off.", "5", False),
+        ("You get 1.2.5% off.", "5", False),
+    ],
+)
+def test_decimal_percent_is_read_as_one_figure(message: str, percent: str, allowed: bool) -> None:
+    """SG-15 (#226): a percent in the text is the approved one, or the proposal is rejected."""
+    assert message_discount_problem(message, Decimal(percent)) is not allowed
 
 
 class FakeCoupons:

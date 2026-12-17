@@ -268,10 +268,9 @@ def test_golden_discount_cap_cases_all_pass(
         )  # fmt: skip
         decision = evaluate(offer, with_ladder, now=datetime.now(UTC), ledger=InMemoryGateLedger())
         assert decision.outcome is Outcome.REJECT and Reason.DISCOUNT_NOT_LADDER in decision.reasons
-    # Observed limitation (not changed in #87): the message check splits on ".", so a decimal
-    # percent in the message text is read as a different figure and the offer is rejected. This
-    # fails closed. If the gate learns to parse decimals, update this expectation on purpose.
-    assert outcome("10.5") is Outcome.REJECT
+    # #226, SG-15: a decimal percent is one figure, so it follows the same band as whole ones.
+    assert outcome("10.5") is Outcome.NEEDS_APPROVAL
+    assert outcome("15.5") is Outcome.REJECT
 
 
 # --- gate arithmetic -----------------------------------------------------------------------
