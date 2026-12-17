@@ -73,7 +73,7 @@ def test_llm_eval_workflow_is_separate_and_approval_gated() -> None:
     # The report PR carries the traceability lines the CI check needs.
     assert 'echo "Closes #${issue}"' in REPORT_PR
     assert '-m "Refs #${issue}"' in REPORT_PR
-    assert 'branch="${issue}-eval-report-${short}"' in REPORT_PR
+    assert 'branch="eval/${issue}-report-${short}"' in REPORT_PR
 
 
 # --- EVW-5 ------------------------------------------------------------------------------------

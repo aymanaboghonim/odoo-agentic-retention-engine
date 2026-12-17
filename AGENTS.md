@@ -10,7 +10,7 @@ Project: an agentic AI layer on top of Odoo (abandoned carts, retention). Read [
 
 ## Hard rules (never break)
 
-- Never push to `main`. Work on branch `<issue>-short-slug`. Open a PR with `Closes #<issue>`. Every commit has `Refs #<issue>`. PRs are squash-merged.
+- Never push to `main`. Work on branch `<type>/<issue>-short-slug` (for example `fix/218-order-numbers`; types in `scripts/check_traceability.py`). Open a PR with `Closes #<issue>`. Every commit has `Refs #<issue>`. PRs are squash-merged.
 - If it is not written in a file in this repo, it does not exist. Do not rely on chat or memory.
 - Do not use a price, model name, limit or version from memory. Use a verified row in [docs/facts-register.md](docs/facts-register.md), or verify it first.
 - Decisions go in an ADR in [docs/adr/](docs/adr/). Never edit an accepted ADR. Write a new one that supersedes it.

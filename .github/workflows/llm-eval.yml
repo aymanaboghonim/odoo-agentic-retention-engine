@@ -145,7 +145,7 @@ jobs:
           url=$(gh issue create --title "eval: live evaluation report ${short}" \
             --body "Report of workflow run ${GITHUB_RUN_ID} for fingerprint \`${FINGERPRINT}\` (#135). Closed by its report PR.")
           issue="${url##*/}"
-          branch="${issue}-eval-report-${short}"
+          branch="eval/${issue}-report-${short}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$branch"

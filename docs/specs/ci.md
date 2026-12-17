@@ -20,7 +20,7 @@ Non-goals: test live APIs, use paid services, validate external links over the n
 | :-- | :-- | :-- |
 | CI-1 | Local and GitHub CI run the same `make ci` command. | Workflow source and local run |
 | CI-2 | Dependency versions are locked and workflow actions are pinned to immutable refs. | `uv sync --locked`; workflow review |
-| CI-3 | A feature branch starts with its issue number; every branch commit says `Refs #N`; PR body says `Closes #N`. | `scripts/check_traceability.py` |
+| CI-3 | A feature branch is named `<type>/<N>-short-slug`; every branch commit says `Refs #N`; PR body says `Closes #N`. | `scripts/check_traceability.py`, `test_branch_name_has_a_type_and_an_issue` |
 | CI-4 | No verified fact is older than 90 days; unknown facts remain visibly unverified. | `scripts/check_facts_freshness.py` |
 | CI-5 | Python checks run when Python files exist and skip clearly when they do not. | Ruff, mypy and pytest runner scripts |
 | CI-6 | Secret scans cover repository history and redact findings. | `scripts/scan_secrets.sh` |
