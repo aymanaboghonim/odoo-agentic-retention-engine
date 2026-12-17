@@ -18,7 +18,7 @@ from engine.db import DEFAULT_APPROVAL_TTL, RunRepository
 from engine.fixed_rule import FIXED_SCHEMA, build_fixed_offer, with_coupon_line
 from engine.odoo import AbandonedCart, cart_snapshot, cart_to_proposal_inputs
 from engine.policy import Gate, OfferProposal, Outcome, as_dict
-from engine.privacy import PiiTokenizer, PrivacyError, has_unknown_tokens
+from engine.privacy import ContactSearch, PiiTokenizer, PrivacyError, has_unknown_tokens
 from engine.proposal_budget import (
     BudgetError,
     ProposalBudget,
@@ -75,6 +75,45 @@ def _masked_reference(cart: AbandonedCart, tokenizer: PiiTokenizer) -> str | Non
     order number is not a phone number here)."""
     reference = own_reference(cart)
     return None if reference is None else tokenizer.tokenize(reference)
+
+
+# #218: the order names one Odoo shop uses: a short letter prefix and a plain number ("S00042").
+ORDER_NAME = re.compile(r"([A-Za-z]{1,3})[0-9]+")
+
+
+class ContactCheck:
+    """The CONTACT check that does not read this shop's order numbers as phone numbers (#218).
+
+    Only two shapes are exempt, and only as a whole word with no other digits beside it:
+    the cart's own reference, and the same letter prefix with 7 or 8 digits that do not start
+    with 0. Everything else that CONTACT finds still fails closed, also "S0501234567" or
+    "T5512345".
+    """
+
+    def __init__(self, cart: AbandonedCart) -> None:
+        own = own_reference(cart)
+        shapes = [] if own is None else [re.escape(own)]
+        name = None if own is None else ORDER_NAME.fullmatch(own)
+        if name is not None:
+            shapes.append(rf"{name.group(1)}[1-9][0-9]{{6,7}}")
+        self._reference = (
+            re.compile(rf"(?<![\w@.+-])(?:{'|'.join(shapes)})(?![\w@-])", re.IGNORECASE)
+            if shapes
+            else None
+        )
+
+    def search(self, text: str, /) -> bool:
+        if self._reference is not None:
+            text = self._reference.sub(self._blank, text)
+        return CONTACT.search(text) is not None
+
+    @staticmethod
+    def _blank(match: re.Match[str]) -> str:
+        # Digits next to the reference could be the rest of a split phone number: keep it all.
+        before, after = match.string[: match.start()], match.string[match.end() :]
+        if re.search(r"\d[\s().-]*$", before) or re.match(r"[\s().+-]*\d", after):
+            return match.group()
+        return "#"
 
 
 class ProposalError(Exception):
@@ -211,15 +250,15 @@ def _record_llm_usage(rate: Rate, input_tokens: int, output_tokens: int) -> None
     )
 
 
-def _clean(text: str, tokenizer: PiiTokenizer) -> str:
+def _clean(text: str, tokenizer: PiiTokenizer, contacts: ContactSearch = CONTACT) -> str:
     """TM-2: replace customer identities with opaque per-run tokens before any LLM call."""
     if not isinstance(text, str) or len(text) > 4000:
         raise ProposalError("invalid input length or type")
     try:
-        text = tokenizer.tokenize(text, contact_check=CONTACT)
+        text = tokenizer.tokenize(text, contact_check=contacts)
     except PrivacyError as error:
         raise ProposalError(str(error)) from error
-    if CONTACT.search(text):
+    if contacts.search(text):
         raise ProposalError("contact identifier in model input")
     return text
 
@@ -384,7 +423,8 @@ class ProposalService:
                     schema_version=FIXED_SCHEMA,
                 )
                 return
-            query = _clean(request, tokenizer)
+            contacts = ContactCheck(cart)
+            query = _clean(request, tokenizer, contacts)
             policies = self.retriever.search(query, language)
             payload: dict[str, object] = {
                 "language": language,
@@ -503,7 +543,7 @@ class ProposalService:
                 # Issued tokens may stay; any raw identity or contact pattern fails closed.
                 if tokenizer.mask(message) != message:
                     raise ProposalError("provider output contains customer identity")
-                if CONTACT.search(message):
+                if contacts.search(message):
                     raise ProposalError("provider output contains a contact identifier")
             if answer["price_claim"] is not None and (
                 answer["price_claim"] != total or answer["currency"] != cart.currency

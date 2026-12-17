@@ -72,7 +72,7 @@ Each open issue has a label, a milestone, and a Priority value on the project bo
 | P2 | Do it with the next related change. |
 | P3 | Cleanup with no user effect, or work that waits for something else. |
 
-A safety, privacy or money risk is never below P2. Work planned after the MVP goes in the `Post-MVP` milestone. [tech-debt.md](tech-debt.md) uses the same scale. No check enforces this yet (#223).
+A safety, privacy or money risk is never below P2. Work planned after the MVP goes in the `Tier 3` or `Tier 4` milestone. [tech-debt.md](tech-debt.md) uses the same scale. No check enforces this yet (#223).
 
 ### Scope and start date
 

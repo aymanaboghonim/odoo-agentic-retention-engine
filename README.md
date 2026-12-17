@@ -205,7 +205,7 @@ Measured cost ([report](evals/aws-mvp/results/2026-11-19-cost/summary.md)): USD 
 - Business impact is not measured: there is no real traffic, and all data is synthetic.
 - One host, no high availability. It stops every night to save cost.
 - Arabic dialects and code-switching are not covered by the test sets, whose size and held-out limits are [above](#evaluation-results).
-- Email goes to Mailpit, a test mail server. A production email provider is Tier 3 work.
+- Email goes to Mailpit, a test mail server. A production email provider is Tier 4 work.
 - The circuit breaker's thresholds come from evaluation baselines and are not yet confirmed on real traffic ([ADR-0023](docs/adr/0023-circuit-breaker-thresholds.md)).
 - An operator starts every proposal and send ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)), and execution events name the worker as the actor (TD-9).
 - The worker scans real Odoo carts only with `SCAN_MODE=erp`. The AWS configuration leaves it at the default (`synthetic` review carts), so an operator also runs the cart scan there.
@@ -216,7 +216,7 @@ Measured cost ([report](evals/aws-mvp/results/2026-11-19-cost/summary.md)): USD 
 
 ## What comes next
 
-Beyond the pain points above: Tier 3 adds a production email provider, WhatsApp and an operator UI in English and Arabic; Tier 4 adds customer replies, an analytics copilot and an agent framework spike. The checklist is in [STATUS](docs/STATUS.md).
+Beyond the pain points above: Tier 3 adds an operator UI in English and Arabic and a product recommender; Tier 4 adds a production email provider, WhatsApp, customer replies, an analytics copilot and an agent framework spike. The checklist is in [STATUS](docs/STATUS.md).
 
 ## How this was built
 
