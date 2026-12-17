@@ -70,7 +70,8 @@ Settings. All ERP settings have no default and fail closed when missing:
 | `PROPOSAL_ERP_MODE`, `EXECUTION_ERP_MODE` | `YES` enables ERP runs in the proposal and execution steps |
 | `PRIVACY_RETENTION_DAYS` | integer `>= 1`; sets `runs.retention_expires_at` |
 | `PRIVACY_TOMBSTONE_PEPPER` | HMAC-SHA256 pepper, at least 32 characters; a secret |
-| `CAMPAIGN_COOLDOWN_DAYS` | integer `>= 1`; any run for the customer inside it suppresses a new run |
+| `CAMPAIGN_COOLDOWN_DAYS` | integer `>= 1`; any run for the customer inside it suppresses a new run, and another message inside it stops a send (CR-3) |
+| `CONTACT_ALLOWED_HOURS` | for example `10-20`; the hours on the customer's clock when a message may go out ([contact rules](contact-rules.md)) |
 | `ERP_SCAN_CHANNEL` | consent channel the scan requires: `email` or `telegram` |
 | `EXECUTION_ALLOWLIST_DOMAINS`, `EXECUTION_ALLOWLIST_EMAILS`, `TELEGRAM_ALLOWLIST_CHAT_IDS` | comma lists; exact match only, no wildcards or subdomains; empty blocks everything |
 

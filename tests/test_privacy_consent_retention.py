@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal, cast
 from unittest.mock import MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 import sqlalchemy as sa
@@ -22,6 +23,7 @@ import sqlalchemy as sa
 from engine import erp_cli
 from engine.channels import ChannelError, MailpitEmailAdapter
 from engine.config import normalize_database_url
+from engine.contact_rules import ContactRules
 from engine.coupon_code import coupon_code_for_run
 from engine.db import RunRepository, create_engine, upgrade_schema
 from engine.execution import (
@@ -31,6 +33,7 @@ from engine.execution import (
     ExecutionService,
     ExecutionSettings,
     KnownNotSent,
+    OutsideContactHours,
     RecipientDestination,
 )
 from engine.gate_ledger import InMemoryGateLedger
@@ -191,6 +194,7 @@ def settings(**changes: Any) -> ProposalSettings:
 
 PRIVACY = PrivacySettings(30, PEPPER)
 ALLOW = AllowlistGuard(domains=frozenset({"example.test"}))
+ANY_HOUR = ContactRules(0, 24, ZoneInfo("Asia/Riyadh"), 7)
 
 
 @dataclass
@@ -204,6 +208,7 @@ class Erp:
     run_id: uuid.UUID = field(default_factory=uuid.uuid4)
     coupons: Coupons = field(default_factory=Coupons)
     recipients: Recipients = field(default_factory=Recipients)
+    contact: ContactRules = ANY_HOUR
     loyalty_calls: int = 0
     loyalty_installed: bool = True
 
@@ -220,7 +225,7 @@ class Erp:
             self.coupons,
             Unused(),
             ExecutionSettings(False, retries, erp_enabled=True),
-            erp=ErpExecution(PRIVACY, allowlist, self.recipients, self.loyalty),
+            erp=ErpExecution(PRIVACY, allowlist, self.recipients, self.loyalty, self.contact),
         )
 
     def propose(self, request: str = "Please remind me") -> None:
@@ -596,6 +601,109 @@ def test_allowlist_guard_blocks_unapproved_recipients(db: sa.Engine, customers: 
         dispatcher.send_to(
             RecipientDestination("mailpit", EMAIL, "h"), "Hi {{PII_NAME_1}}", language="en"
         )
+
+
+class Clock(ContactRules):
+    """Rules whose hours are open for the first `count` checks only."""
+
+    def __init__(self, count: int) -> None:
+        super().__init__(0, 24, ZoneInfo("UTC"), 7)
+        object.__setattr__(self, "answers", iter([True] * count))
+
+    def allows(self, now: datetime, customer_timezone: str | None) -> bool:
+        return next(self.answers, False)  # type: ignore[attr-defined]
+
+
+def test_send_outside_contact_hours_waits(db: sa.Engine, customers: list[int]) -> None:
+    """CR-1: too early or too late: nothing is claimed or sent, and the run can run later."""
+    ctx = erp_run(db, customers, ladder='{"1": "5"}')
+    ctx.propose()
+    ctx.contact = Clock(0)
+    with pytest.raises(OutsideContactHours, match="contact hours"):
+        ctx.service().execute_erp(ctx.run_id)
+    assert RunRepository(db).get_run(ctx.run_id).state is RunState.EVALUATING_POLICY
+    assert ctx.coupons.calls == 0 and ctx.recipients.sent == []
+    # A timezone that this system does not know is never treated as an allowed hour.
+    ctx.contact = ANY_HOUR
+    ctx.reader.cart = replace(ctx.reader.cart, partner_timezone="Mars/Olympus")
+    with pytest.raises(OutsideContactHours):
+        ctx.service().execute_erp(ctx.run_id)
+    ctx.reader.cart = replace(ctx.reader.cart, partner_timezone="Africa/Cairo")
+    ctx.service().execute_erp(ctx.run_id)
+    assert ctx.coupons.calls == 1 and len(ctx.recipients.sent) == 1
+
+
+@pytest.mark.parametrize(("open_checks", "coupons"), [(1, 0), (2, 1)])
+def test_hours_are_checked_again_before_each_effect(
+    db: sa.Engine, customers: list[int], open_checks: int, coupons: int
+) -> None:
+    """CR-2: when the last allowed hour ends during the execution, no message goes out."""
+    ctx = erp_run(db, customers, ladder='{"1": "5"}')
+    ctx.propose()
+    ctx.contact = Clock(open_checks)
+    with pytest.raises(OutsideContactHours):
+        ctx.service().execute_erp(ctx.run_id)
+    run = RunRepository(db).get_run(ctx.run_id)
+    assert run.state is RunState.FAILED
+    assert run.failure_reason == "execution_contact_revalidation_failed"
+    assert ctx.coupons.calls == coupons and ctx.recipients.sent == []
+
+
+@pytest.mark.parametrize("status", ["confirmed", "unknown", "started", "not_sent"])
+def test_cooldown_is_checked_again_before_the_send(
+    db: sa.Engine, customers: list[int], status: str
+) -> None:
+    """CR-3: another run's message inside the cooldown stops this one, unless it was not sent."""
+    ctx = erp_run(db, customers)
+    ctx.propose()
+    other, _ = RunRepository(db).create_run(
+        trigger_type="erp",
+        trigger_ref=f"{ctx.customer}:{ctx.order + 1}",
+        idempotency_key=f"q12-test:{uuid.uuid4()}",
+        customer_id=str(ctx.customer),
+        retention_days=PRIVACY.retention_days,
+    )
+
+    def other_message(days_ago: int) -> None:
+        at = datetime.now(UTC) - timedelta(days=days_ago)
+        with db.begin() as conn:
+            conn.execute(sa.text("DELETE FROM execution_claims WHERE run_id=:r"), {"r": other.id})
+            conn.execute(
+                sa.text(
+                    "INSERT INTO execution_claims (run_id, claim_id, binding_hash, created_at) "
+                    "VALUES (:r, :c, 'h', :at)"
+                ),
+                {"r": other.id, "c": uuid.uuid4(), "at": at},
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO execution_effects "
+                    "(run_id, effect, status, attempts, max_attempts, updated_at) "
+                    "VALUES (:r, 'message', :s, 1, 1, :at)"
+                ),
+                {"r": other.id, "s": status, "at": at},
+            )
+
+    if status == "not_sent":
+        other_message(1)
+        ctx.service().execute_erp(ctx.run_id)
+        assert len(ctx.recipients.sent) == 1
+        return
+    other_message(1)
+    with pytest.raises(ExecutionError, match="cooldown"):
+        ctx.service().execute_erp(ctx.run_id)
+    assert ctx.recipients.sent == []
+    assert RunRepository(db).get_events(ctx.run_id)[-1].detail == {
+        "reason": "execution_cooldown_rejected"
+    }
+    later = erp_run(db, customers)
+    later.propose()
+    later.service().execute_erp(later.run_id)  # another customer is not affected
+    assert len(later.recipients.sent) == 1
+    other_message(8)
+    assert not RunRepository(db).messaged_since(
+        str(ctx.customer), since=ANY_HOUR.cooldown_start(datetime.now(UTC)), except_run=ctx.run_id
+    )
 
 
 def test_retention_ttl_sweeper_cascades_expired_runs_only(
@@ -998,7 +1106,7 @@ class FakeLive:
             self.coupons,
             Unused(),
             ExecutionSettings(False, erp_enabled=True),
-            erp=ErpExecution(PRIVACY, ALLOW, self.recipients, lambda: None),
+            erp=ErpExecution(PRIVACY, ALLOW, self.recipients, lambda: None, ANY_HOUR),
             runtime=self.runtime,
         )
 

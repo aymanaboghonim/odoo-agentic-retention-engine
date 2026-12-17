@@ -457,7 +457,7 @@ def main(argv: list[str] | None = None) -> int:
                 engine,
                 SyntheticReader(reader),
                 Gate(gate_config, PostgresGateLedger(engine)),
-                OdooCouponCreator(JsonTwoClient(odoo), odoo),
+                OdooCouponCreator(JsonTwoClient(odoo)),
                 TestChannelDispatcher(telegram, mailpit),
                 ExecutionSettings.from_env(os.environ),
             )

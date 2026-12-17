@@ -16,7 +16,13 @@ from sqlalchemy import Engine
 from engine import telemetry
 from engine.db import DEFAULT_APPROVAL_TTL, RunRepository
 from engine.fixed_rule import FIXED_SCHEMA, build_fixed_offer, with_coupon_line
-from engine.odoo import AbandonedCart, cart_snapshot, cart_to_proposal_inputs
+from engine.odoo import (
+    DEFAULT_COUPON_DAYS,
+    AbandonedCart,
+    cart_snapshot,
+    cart_to_proposal_inputs,
+    coupon_days_from_env,
+)
 from engine.policy import Gate, OfferProposal, Outcome, as_dict
 from engine.privacy import ContactSearch, PiiTokenizer, PrivacyError, has_unknown_tokens
 from engine.proposal_budget import (
@@ -179,6 +185,8 @@ class ProposalSettings:
     erp_enabled: bool = False
     # #86: how long a human approval stays valid (spec operator-rbac-and-expiring-approvals).
     approval_ttl: timedelta = DEFAULT_APPROVAL_TTL
+    # #227: the same setting that Odoo coupons use, so the message states the stored date.
+    coupon_days: int = DEFAULT_COUPON_DAYS
 
     def __post_init__(self) -> None:
         if self.synthetic_only is not True and self.erp_enabled is not True:
@@ -229,6 +237,7 @@ class ProposalSettings:
             review_budget=review_budget,
             erp_enabled=env.get("PROPOSAL_ERP_MODE") == "YES",
             approval_ttl=approval_ttl_from_env(env),
+            coupon_days=coupon_days_from_env(env),
         )
 
 
@@ -407,6 +416,7 @@ class ProposalService:
                 if len(categories) == 1
                 else Decimal(0)
             )
+            expires = datetime.now(UTC).date() + timedelta(days=self.settings.coupon_days)
             if state is RuntimeState.FALLBACK:
                 # KS-4: no retrieval, no model budget, no provider call; same gate and approval.
                 self.runs.transition(
@@ -414,7 +424,13 @@ class ProposalService:
                 )
                 self._finish(
                     run_id,
-                    build_fixed_offer(run_id, cart, proposal_language, discount_percent=offer),
+                    build_fixed_offer(
+                        run_id,
+                        cart,
+                        proposal_language,
+                        discount_percent=offer,
+                        coupon_expires=expires,
+                    ),
                     {"action": "draft_message"},
                     [],
                     cart,
@@ -562,7 +578,7 @@ class ProposalService:
             if discount is not None and discount > 0:
                 if not isinstance(message, str):
                     raise ProposalError("discount draft requires a message")
-                message = with_coupon_line(message, language, discount, str(run_id))
+                message = with_coupon_line(message, language, discount, str(run_id), expires)
                 if len(message) > 4000:
                     raise ProposalError("rendered proposal message is too long")
             proposal = OfferProposal(
@@ -577,6 +593,7 @@ class ProposalService:
                 proposed_discount_percent=discount,
                 customer_message=message if isinstance(message, str) else None,
                 language=proposal_language,
+                coupon_expires=expires if discount is not None and discount > 0 else None,
             )
             self._finish(
                 run_id,

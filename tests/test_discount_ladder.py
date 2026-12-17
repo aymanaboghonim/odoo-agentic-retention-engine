@@ -7,7 +7,7 @@ in tests/test_agent_proposal.py and tests/test_fallback_and_breaker.py.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -138,19 +138,22 @@ def test_top_step_always_needs_a_human_and_keeps_every_cap() -> None:
         small.issue_approval(top, now=NOW, human_approved=True)
 
 
+EXPIRES = date(2026, 12, 24)
+
+
 def test_message_must_state_the_stored_percent() -> None:
     """SG-10 with the ladder: the coupon line states the stored percent; another one fails."""
-    good = with_coupon_line("Your cart is waiting.", "en", Decimal(10), "run-1")
+    good = with_coupon_line("Your cart is waiting.", "en", Decimal(10), "run-1", EXPIRES)
     assert "Coupon code for 10% discount: RET-" in good
     assert evaluate(offer("300", "100", "10", good), CONFIG, now=NOW).outcome is (
         Outcome.AUTO_APPROVE
     )
-    bad = with_coupon_line("Enjoy 50% off today.", "en", Decimal(10), "run-1")
+    bad = with_coupon_line("Enjoy 50% off today.", "en", Decimal(10), "run-1", EXPIRES)
     decision = evaluate(offer("300", "100", "10", bad), CONFIG, now=NOW)
     assert decision.outcome is Outcome.REJECT
     assert Reason.UNSUPPORTED_DISCOUNT_CLAIM in decision.reasons
-    arabic = with_coupon_line("سلتك بانتظارك.", "ar", Decimal(5), "run-1")
+    arabic = with_coupon_line("سلتك بانتظارك.", "ar", Decimal(5), "run-1", EXPIRES)
     assert "رمز خصم 5%: RET-" in arabic
-    assert with_coupon_line("Your cart is waiting.", "en", Decimal(0), "run-1") == (
+    assert with_coupon_line("Your cart is waiting.", "en", Decimal(0), "run-1", None) == (
         "Your cart is waiting."
     )
