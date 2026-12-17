@@ -1,6 +1,8 @@
-"""CI-3: branch names carry a change type and the issue number."""
+"""CI-3 and CI-11: branch names, and one CI run per change."""
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import pytest
 
@@ -22,3 +24,12 @@ from scripts.check_traceability import BRANCH
 def test_branch_name_has_a_type_and_an_issue(branch: str, issue: str | None) -> None:
     match = BRANCH.fullmatch(branch)
     assert (match.group(1) if match else None) == issue
+
+
+def test_ci_runs_on_the_pull_request_only() -> None:
+    root = Path(__file__).resolve().parents[1]
+    text = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    triggers = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+    assert "  pull_request:\n" in triggers
+    assert "push:" not in triggers
+    assert "cancel-in-progress: true" in text
