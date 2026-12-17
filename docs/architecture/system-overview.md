@@ -502,7 +502,7 @@ flowchart TB
     class main,legend boundary
 ```
 
-Post-MVP, see the [STATUS roadmap](../STATUS.md). Whatever plans an action, money and side effects stay behind the same gate, approval and execution code.
+After the MVP, see the [STATUS roadmap](../STATUS.md). Whatever plans an action, money and side effects stay behind the same gate, approval and execution code.
 
 ## Architecture constraints
 

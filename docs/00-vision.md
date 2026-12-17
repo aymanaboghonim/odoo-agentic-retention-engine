@@ -42,13 +42,14 @@ Odoo version, licence, and what the demo data contains are facts to verify (see 
 - Refunds and returns management.
 - Rebuilding Odoo, the shop, or payment.
 - Heavy streaming stack (Kafka, Flink, Debezium, Airflow) in running code. It is documented as the to-be design only.
-- Paid WhatsApp Business setup before Tier 3.
+- Paid WhatsApp Business setup before Tier 4.
 
 ## Approach
 
 - **Done: POC.** One vertical slice: abandoned cart, then agent, then a policy-grounded message sent by Telegram and email.
-- **Now: cloud MVP.** One AWS host (ECS on EC2) behind CloudFront, with Cognito and S3, and no custom domain (ADR-0019, ADR-0020, ADR-0024). WhatsApp, the operator UI and churn next-best-action are Tier 3 of the MVP. An operator starts each proposal and send (ADR-0039).
-- **Next: agentic expansion (Tier 4, post-MVP).** Customer replies, a campaign builder, an analytics copilot and an agent framework spike.
+- **Now: cloud MVP.** One AWS host (ECS on EC2) behind CloudFront, with Cognito and S3, and no custom domain (ADR-0019, ADR-0020, ADR-0024). An operator starts each proposal and send (ADR-0039).
+- **Next: Tier 3.** A small operator UI, a recommender and churn next-best-action.
+- **Then: Tier 4, expansion.** A production email provider, WhatsApp, customer replies, a campaign builder, an analytics copilot and an agent framework spike.
 - **Architecture.** A modular monolith (API, worker, operator CLI) next to Odoo. Ports and adapters inside (ADR-0002); CI checks the main import boundaries (BND-1 to BND-5).
 - **Data.** Odoo's database is read-only for us. The AI engine has its own database. See ADR-0001.
 - **Language.** Documents are in English. Arabic is required for customer-facing UI, messages, and test data. Arabic RTL support is not negotiable. See ADR-0008.
@@ -56,7 +57,7 @@ Odoo version, licence, and what the demo data contains are facts to verify (see 
 
 ## Roadmap
 
-See [STATUS.md](STATUS.md) for the live checklist. Phases: 0 repo foundation, 1 spikes, 2 POC, 3 POC exit review and MVP plan, 4 cloud MVP (Tiers 1 to 3). After the MVP: Tier 4, agentic expansion.
+See [STATUS.md](STATUS.md) for the live checklist. Phases: 0 repo foundation, 1 spikes, 2 POC, 3 POC exit review and MVP plan, 4 cloud MVP (Tiers 1 and 2). After the MVP: Tier 3, operator UI and recommender; Tier 4, channels and agentic expansion.
 
 ## Acknowledgement
 

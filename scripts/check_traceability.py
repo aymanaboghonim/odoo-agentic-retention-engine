@@ -2,6 +2,22 @@ import os
 import re
 import subprocess
 
+# The same types as the commit subjects; the owner's naming rule of 2026-12-17.
+BRANCH_TYPES = (
+    "feat",
+    "fix",
+    "docs",
+    "chore",
+    "refactor",
+    "test",
+    "ci",
+    "infra",
+    "ops",
+    "eval",
+    "spike",
+)
+BRANCH = re.compile(rf"(?:{'|'.join(BRANCH_TYPES)})/(\d+)-[a-z0-9][a-z0-9.-]*")
+
 
 def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], text=True).strip()
@@ -13,9 +29,10 @@ def main() -> int:
         print("Branch traceability check skipped on main or detached checkout.")
         return 0
 
-    match = re.match(r"^(\d+)-", branch)
+    match = BRANCH.fullmatch(branch)
     if not match:
-        print(f"Branch must start with <issue-number>-: {branch}")
+        print(f"Branch must be named <type>/<issue-number>-short-slug: {branch}")
+        print(f"Types: {', '.join(BRANCH_TYPES)}")
         return 1
     issue_number = match.group(1)
 

@@ -30,7 +30,7 @@ Revisit when the MVP adds a dedicated release workflow (decision at POC exit, ke
 ## Branching and merging (GitHub flow)
 
 - One long-lived branch: `main`. It is always releasable.
-- Work happens on short-lived branches named `<issue-number>-short-slug`, deleted after merge.
+- Work happens on short-lived branches named `<type>/<issue-number>-short-slug`, deleted after merge.
 - **Never push directly to `main`.** This applies to humans and agents. Every change goes through a PR.
 - Merge method: squash merge only. The squash commit uses the PR title and body, so `Closes #<issue>` stays on `main`. One issue, one PR, one commit on `main`.
 - No `develop` or release branches. Releases are tags on `main`.
@@ -46,7 +46,7 @@ Revisit when the MVP adds a dedicated release workflow (decision at POC exit, ke
 ## Traceability (code to commit to issue to PR to release)
 
 - Every change starts from a GitHub issue.
-- Branch name: `<issue-number>-short-slug`.
+- Branch name: `<type>/<issue-number>-short-slug`.
 - Every commit message contains `Refs #<issue>`.
 - Every PR contains `Closes #<issue>`.
 - Releases are built from merged PRs. Artifacts are attached to the release.
@@ -72,7 +72,7 @@ Each open issue has a label, a milestone, and a Priority value on the project bo
 | P2 | Do it with the next related change. |
 | P3 | Cleanup with no user effect, or work that waits for something else. |
 
-A safety, privacy or money risk is never below P2. Work planned after the MVP goes in the `Post-MVP` milestone. [tech-debt.md](tech-debt.md) uses the same scale. No check enforces this yet (#223).
+A safety, privacy or money risk is never below P2. Work planned after the MVP goes in the `Tier 3` or `Tier 4` milestone. [tech-debt.md](tech-debt.md) uses the same scale. No check enforces this yet (#223).
 
 ### Scope and start date
 

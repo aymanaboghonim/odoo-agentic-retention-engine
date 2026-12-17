@@ -84,6 +84,12 @@ def _customer_key(customer_id: str | int) -> str:
     return value
 
 
+class ContactSearch(Protocol):
+    """Finds contact identifiers in text: a compiled pattern, or a check built on one (#218)."""
+
+    def search(self, string: str, /) -> object: ...
+
+
 class ContactSource(Protocol):
     @property
     def partner_id(self) -> int: ...
@@ -134,7 +140,7 @@ class PiiTokenizer:
             phone=cart.partner_phone,
         )
 
-    def tokenize(self, text: str, *, contact_check: re.Pattern[str] | None = None) -> str:
+    def tokenize(self, text: str, *, contact_check: ContactSearch | None = None) -> str:
         """Mask untrusted input: neutralize smuggled token syntax, then replace identities.
 
         `contact_check` runs after this customer's email and phone are masked but before

@@ -19,6 +19,7 @@ from engine.gate_ledger import InMemoryGateLedger
 from engine.odoo import AbandonedCart, CartLine
 from engine.policy import Gate, GateConfig
 from engine.proposal import (
+    ContactCheck,
     ProposalError,
     ProposalService,
     ProposalSettings,
@@ -497,6 +498,65 @@ def test_own_reference_is_masked_like_the_request(db: sa.Engine, run_id: uuid.UU
 def test_own_reference_shape(reference: str, sent: str | None) -> None:
     """#199: only a plain reference shape reaches the model."""
     assert own_reference(replace(cart(), reference=reference)) == sent
+
+
+@pytest.mark.parametrize(
+    ("text", "contact"),
+    [
+        ("Where is my order S1234567?", False),
+        ("where is s12345678, please", False),
+        ("أين طلبي S1234567؟", False),
+        ("My order is S1234567. Thanks", False),
+        ("Order S00042 is mine.", False),  # the cart's own reference
+        # Phone numbers in any format are still caught, also when dressed as an order number.
+        ("Call 0501234567", True),
+        ("Call +966 50 123 4567", True),
+        ("Call (050) 123-4567", True),
+        ("اتصل على ٠٥٠١٢٣٤٥٦٧", True),
+        ("S0501234567", True),
+        ("S501234567", True),  # nine digits: a mobile number without its leading zero
+        ("T1234567", True),  # not this shop's prefix
+        ("tel5512345", True),
+        ("S1234567 89", True),  # a number split across the reference
+        ("+966 S1234567", True),
+        ("S1234567-890", True),
+        ("S1234567 or 0501234567", True),
+        ("S1234567@example.net", True),
+        ("Order S1234567, mail someone@example.net", True),
+    ],
+)
+def test_order_number_is_not_a_phone_number(text: str, contact: bool) -> None:
+    """AP-11 (#218): only this shop's order numbers are exempt from the contact check."""
+    check = ContactCheck(replace(cart(), reference="S00042"))
+    assert check.search(text) is contact
+
+
+def test_contact_check_without_a_plain_order_name() -> None:
+    """AP-11: an unusual own reference exempts itself at most, never other numbers."""
+    check = ContactCheck(replace(cart(), reference="SO-2026-0001234"))
+    assert check.search("Help me with SO-2026-0001234.") is False
+    assert check.search("Help me with S1234567.") is True
+    assert ContactCheck(replace(cart(), reference="1234567")).search("order 1234567") is True
+
+
+def test_long_own_order_number_reaches_a_message(db: sa.Engine, run_id: uuid.UUID) -> None:
+    """AP-11: the request and the reply may name the customer's own 7-digit order."""
+    provider = FakeProvider()
+    provider.result = replace(
+        provider.result,
+        text=provider.result.text.replace("Your cart is waiting.", "Cart S1234567 is waiting."),
+    )
+    carts = Carts(replace(cart(), reference="S1234567"))
+    generate(service(db, provider, carts), run_id, "Help me finish order S1234567.")
+    assert provider.payload is not None
+    assert provider.payload["request"] == "Help me finish order S1234567."
+    assert RunRepository(db).get_run(run_id).state is RunState.EVALUATING_POLICY
+
+
+def test_long_foreign_order_number_is_refused(db: sa.Engine, run_id: uuid.UUID) -> None:
+    """AP-10 with AP-11: another 7-digit order is now refused as foreign, not failed as a phone."""
+    generate(service(db, FakeProvider()), run_id, "What is in order S7654321?")
+    assert RunRepository(db).get_run(run_id).state is RunState.REJECTED
 
 
 def test_persistence_failure_does_not_publish_proposal(db: sa.Engine, run_id: uuid.UUID) -> None:

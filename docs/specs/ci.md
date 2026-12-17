@@ -20,7 +20,7 @@ Non-goals: test live APIs, use paid services, validate external links over the n
 | :-- | :-- | :-- |
 | CI-1 | Local and GitHub CI run the same `make ci` command. | Workflow source and local run |
 | CI-2 | Dependency versions are locked and workflow actions are pinned to immutable refs. | `uv sync --locked`; workflow review |
-| CI-3 | A feature branch starts with its issue number; every branch commit says `Refs #N`; PR body says `Closes #N`. | `scripts/check_traceability.py` |
+| CI-3 | A feature branch is named `<type>/<N>-short-slug`; every branch commit says `Refs #N`; PR body says `Closes #N`. | `scripts/check_traceability.py`, `test_branch_name_has_a_type_and_an_issue` |
 | CI-4 | No verified fact is older than 90 days; unknown facts remain visibly unverified. | `scripts/check_facts_freshness.py` |
 | CI-5 | Python checks run when Python files exist and skip clearly when they do not. | Ruff, mypy and pytest runner scripts |
 | CI-6 | Secret scans cover repository history and redact findings. | `scripts/scan_secrets.sh` |
@@ -28,12 +28,13 @@ Non-goals: test live APIs, use paid services, validate external links over the n
 | CI-8 | Engine module boundaries hold on the transitive import graph (#111, [ADR-0012](../adr/0012-worker-owned-agent-execution.md), [ADR-0028](../adr/0028-explicit-run-state-machine-instead-of-langgraph.md)). BND-1: `approval_api`, `approval_cli`, and `auth` never reach `odoo`, `channels`, `execution`, or `proposal_provider`. BND-2: the gate (`policy`) imports no engine module. BND-3: the LLM adapter (`proposal_provider`) imports no engine module. BND-4: only `execution`, `worker`, and `erp_cli` import `channels`. | `scripts/check_import_boundaries.py` in `make ci`; `tests/test_import_boundaries.py::test_approval_path_cannot_reach_side_effects_even_indirectly`, `::test_gate_imports_no_engine_module`, `::test_llm_adapter_imports_no_engine_module`, `::test_only_execution_paths_import_channels` |
 | CI-9 | The README states no deployment status that can expire (#213); the current state is in STATUS. | `scripts/check_readme_claims.py`, `test_expiring_deployment_claims_are_refused` |
 | CI-10 | Every Mermaid diagram in the README and `docs/architecture/` pins its layout, has a key, and stays within the node and arrow limits (#213). | `scripts/check_diagrams.py`, `test_bad_diagrams_are_refused` |
+| CI-11 | `make ci` runs once per change on GitHub: on the pull request, not again after the merge, and a newer push cancels the older run. The `protect-main` ruleset requires an up-to-date branch, so the merged content is what was tested. | `test_ci_runs_on_the_pull_request_only` |
 
 ## Behavior
 
 - `make setup` installs locked development tools and the pre-commit hook.
 - `make ci` syncs the lock, runs pre-commit on all tracked files, then checks branch/commit/PR traceability.
-- GitHub Actions invokes `make ci` on pull requests and pushes to `main`.
+- GitHub Actions invokes `make ci` on pull requests, and by hand when needed; not after a merge (CI-11).
 - A pull request with a missing `Closes #N`, or a branch commit missing `Refs #N`, fails.
 
 ## Risks

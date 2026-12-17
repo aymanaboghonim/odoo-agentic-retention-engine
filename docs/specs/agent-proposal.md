@@ -68,6 +68,7 @@ and dispatch belong to #66–#68. The full live evaluation is #69.
 | AP-8 | Proposal, audit, cost and legal run transitions survive restart; failed work is not marked completed. | `test_proposal_valid_with_fake_provider`, `test_proposal_missing_usage_and_provider_failure` |
 | AP-9 | CI tests use a fake provider and do not call live providers. | `make ci`, `test_proposal_valid_with_fake_provider` |
 | AP-10 | A request that names a cart or order reference other than the customer's own ends as `refuse`, with no discount and no coupon line, whatever the model chose (#189). | `test_foreign_cart_request_is_refused_even_with_an_offer`, `test_foreign_reference_rule`, `test_model_sees_its_own_cart_reference`, `test_own_reference_is_masked_like_the_request` |
+| AP-11 | The contact check exempts only this shop's order numbers: the cart's own reference, and its letter prefix with 7 or 8 digits. Every other phone number or email fails closed (#218). | `test_order_number_is_not_a_phone_number`, `test_contact_check_without_a_plain_order_name`, `test_long_own_order_number_reaches_a_message`, `test_long_foreign_order_number_is_refused` |
 
 ## Behavior
 
@@ -86,6 +87,7 @@ and dispatch belong to #66–#68. The full live evaluation is #69.
   - **Payload:** it carries `cart.reference`, cleaned like every other field. An Odoo order name is not personal data.
   - **Prompt `proposal-v6-own-cart-reference`:** the input cart and its reference are the customer's own, and a refusal always has a short polite message.
 - #209: the #199 evaluation (fingerprint `9892fde80365`, report #208) warned on G4/G5. The tuned set showed own-cart requests refused on fixture `cart-pii-006`. The customer's synthetic name "Synthetic Customer 006" made the tokenizer mask the "006" inside the request's reference, but not inside `cart.reference`, and the model refused on the mismatch. The reference is now masked by the same per-run tokenizer as the request, without the contact check. Checked offline: no case in either set has a mismatch. The held-out outputs were not read (#205).
+- #218: `proposal.ContactCheck` reads the request and the model's message. The exempt number must be a whole word, must not start with 0, and must have no other digits beside it, so a split or prefixed phone number is still caught. Product names and policy text keep the strict check. **Limit:** an 8-digit local number typed directly after the shop's own prefix (`S55123456`) looks like an order number and is not caught.
 - A positive-discount draft gets a trusted coupon code and discount footer
   before its fingerprint and approval snapshot are stored. The code is not
   proof that an Odoo coupon exists; execution must confirm it before dispatch.
