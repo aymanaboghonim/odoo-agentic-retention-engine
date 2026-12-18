@@ -970,6 +970,57 @@ def test_cart_gets_a_new_run_only_when_nothing_went_out(
         erp_scanner(db, [], max_runs=0)
 
 
+@pytest.mark.parametrize("message", ["not_sent", None])
+def test_failed_run_with_an_unused_coupon_is_retried_after_cleanup(
+    db: sa.Engine, customers: list[int], message: str | None
+) -> None:
+    """PR-8, REC-10: the retry waits until the coupon nobody received is deactivated."""
+    customer = new_customer(customers)
+    PrivacyRepository(db, PRIVACY).set_consent(customer, "email", "opted_in", source="test")
+    scanner = erp_scanner(db, [make_cart(customer, 41)])
+    assert scanner.scan_page(now=NOW).created == 1
+    finish_old(db, customer, message or "confirmed")
+    with db.begin() as conn:
+        run_id = conn.execute(
+            sa.text("SELECT id FROM runs WHERE customer_id=:c"), {"c": str(customer)}
+        ).scalar_one()
+        if message is None:  # the execution stopped after the coupon, before the message
+            conn.execute(sa.text("DELETE FROM execution_effects WHERE run_id=:r"), {"r": run_id})
+        conn.execute(
+            sa.text(
+                "INSERT INTO execution_effects "
+                "(run_id, effect, status, attempts, max_attempts, updated_at, reference) "
+                "VALUES (:r, 'coupon', 'confirmed', 1, 1, now(), 'code')"
+            ),
+            {"r": run_id},
+        )
+    assert scanner.scan_page(now=NOW).skipped["already_run"] == 1
+    runs = RunRepository(db)
+    assert run_id in runs.orphan_coupons(limit=1000)
+    runs.mark_coupon_deactivated(run_id, now=NOW)
+    assert run_id not in runs.orphan_coupons(limit=1000)
+    assert scanner.scan_page(now=NOW).created == 1
+
+
+def test_offer_refused_by_a_person_is_not_retried(db: sa.Engine, customers: list[int]) -> None:
+    """PR-8: a retry is for failures; it never goes around an approver's rejection."""
+    customer = new_customer(customers)
+    PrivacyRepository(db, PRIVACY).set_consent(customer, "email", "opted_in", source="test")
+    scanner = erp_scanner(db, [make_cart(customer, 51)])
+    assert scanner.scan_page(now=NOW).created == 1
+    finish_old(db, customer)
+    with db.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO approval_requests "
+                "(run_id, snapshot, snapshot_hash, decision, created_at, expires_at) "
+                "SELECT id, '{}', 'h', 'reject', now(), now() FROM runs WHERE customer_id=:c"
+            ),
+            {"c": str(customer)},
+        )
+    assert scanner.scan_page(now=NOW).skipped["already_run"] == 1
+
+
 def test_waiting_run_with_a_changed_cart_is_closed(db: sa.Engine, customers: list[int]) -> None:
     """AS-8 (#231): the worker ends a waiting run whose cart changed, and only that run."""
     changed, same, gone, failing = (erp_run(db, customers) for _ in range(4))

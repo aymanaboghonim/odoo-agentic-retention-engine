@@ -7,7 +7,7 @@ from typing import Protocol
 import sqlalchemy as sa
 from sqlalchemy import Connection, Engine
 
-from engine.db import RunRepository, execution_effects, runs
+from engine.db import RunRepository, approval_requests, execution_effects, runs
 from engine.odoo import AbandonedCart
 from engine.privacy import (
     CONSENT_CHANNELS,
@@ -209,28 +209,29 @@ class ErpCartScanner:
     def _next_attempt(self, conn: Connection, cart: AbandonedCart) -> int | None:
         """PR-8: the attempt number for a new run of this cart, or None when none is allowed.
 
-        Any execution effect that is not `not_sent` (a coupon or a message that went out, or may
-        have) ends the cart for good: no second coupon or message for one cart.
+        A message that went out, or may have, ends the cart for good. So does an approver's
+        rejection, and a coupon that can still be used: one that never reached the customer is
+        deactivated first (REC-10).
         """
         owned = sa.and_(
             runs.c.trigger_type == "erp", runs.c.trigger_ref == f"{cart.partner_id}:{cart.order_id}"
         )
         earlier = conn.execute(sa.select(runs.c.id, runs.c.state).where(owned)).all()
-        if any(state not in {s.value for s in TERMINAL_STATES} for _, state in earlier):
+        if not earlier:
+            return 1
+        terminal = {state.value for state in TERMINAL_STATES}
+        if len(earlier) >= self._max_runs or any(state not in terminal for _, state in earlier):
             return None
-        if len(earlier) >= self._max_runs:
-            return None
-        if (
-            earlier
-            and conn.execute(
-                sa.select(execution_effects.c.run_id)
-                .where(
-                    execution_effects.c.run_id.in_([run_id for run_id, _ in earlier]),
-                    execution_effects.c.status != "not_sent",
-                )
-                .limit(1)
-            ).first()
-        ):
+        ids = [run_id for run_id, _ in earlier]
+        delivered = sa.select(execution_effects.c.run_id).where(
+            execution_effects.c.run_id.in_(ids),
+            execution_effects.c.status != "not_sent",
+            execution_effects.c.coupon_deactivated_at.is_(None),
+        )
+        refused = sa.select(approval_requests.c.run_id).where(
+            approval_requests.c.run_id.in_(ids), approval_requests.c.decision == "reject"
+        )
+        if conn.execute(delivered.limit(1)).first() or conn.execute(refused.limit(1)).first():
             return None
         return len(earlier) + 1
 
