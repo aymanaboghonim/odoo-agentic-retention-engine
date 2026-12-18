@@ -180,13 +180,20 @@ class RuntimeGuard:
     def __init__(self, source: Any) -> None:
         # Any object with a `get()` (the repository or a test double) or a plain callable.
         self._read = source.get if hasattr(source, "get") else source
+        self._last_read: RuntimeState | None = None
 
     def state(self) -> RuntimeState:
         try:
-            return self._read().state
+            state: RuntimeState = self._read().state
         except Exception:
             LOG.warning("runtime state unreadable; treating the engine as halted")
             return RuntimeState.HALTED
+        self._last_read = state
+        return state
+
+    def last_read(self) -> RuntimeState | None:
+        """The last state that was really read; for the metric of a stopping worker only."""
+        return self._last_read
 
     def require_not_halted(self) -> RuntimeState:
         state = self.state()

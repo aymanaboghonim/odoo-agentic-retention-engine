@@ -31,7 +31,7 @@ from engine.reconcile_evidence import (
     mailpit_api_url,
 )
 from engine.reconcile_stage import ReconcileStage
-from engine.runtime_state import RuntimeGuard, RuntimeStateRepository
+from engine.runtime_state import RuntimeGuard, RuntimeState, RuntimeStateRepository
 from engine.stale_runs import close_changed_cart_runs
 from engine.synthetic_scan import ErpCartScanner, SyntheticCartScanner
 from engine.worker import GuardedScan, Heartbeat, ScanPage, run_scheduled_scans
@@ -183,7 +183,7 @@ def main(argv: list[str] | None = None) -> None:
             if stage_settings is not None
             else None
         )
-        register_health_gauges(heartbeat, guard)
+        register_health_gauges(heartbeat, guard, stop)
         container_stats.register(os.environ)  # ADR-0033: on ECS only
 
         def maintenance() -> None:
@@ -238,8 +238,25 @@ def build_reconcile_stage(
     )
 
 
-def register_health_gauges(heartbeat: Heartbeat, guard: RuntimeGuard) -> None:
-    """Liveness and runtime state: the signals the Grafana alerts watch (#126, #127)."""
+def register_health_gauges(
+    heartbeat: Heartbeat, guard: RuntimeGuard, stop: threading.Event
+) -> None:
+    """Liveness and runtime state: the signals the Grafana alerts watch (#126, #127).
+
+    Every state is exported, 1 for the current one and 0 for the others, so a new sample always
+    replaces an old `halted` one. After a stop request the engine database may already be gone:
+    the worker then reports the last state it read, not `halted` (OBS-26, #233).
+    """
+
+    def runtime_states() -> list[tuple[float, dict[str, str]]]:
+        current = guard.state() if not stop.is_set() else guard.last_read()
+        if current is None:
+            return []
+        return [
+            (1 if state is current else 0, {"aorte.runtime_state": state.value})
+            for state in RuntimeState
+        ]
+
     telemetry.observable_gauge(
         "aorte.worker.last_scan_age",
         "s",
@@ -249,8 +266,8 @@ def register_health_gauges(heartbeat: Heartbeat, guard: RuntimeGuard) -> None:
     telemetry.observable_gauge(
         "aorte.runtime.state",
         "1",
-        "1 for the current runtime state (unreadable counts as halted, KS-6)",
-        lambda: [(1, {"aorte.runtime_state": guard.state().value})],
+        "1 for the current runtime state, 0 for the others (unreadable counts as halted, KS-6)",
+        runtime_states,
     )
 
 
