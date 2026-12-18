@@ -12,7 +12,7 @@ import re
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -363,15 +363,21 @@ def test_fallback_respects_safety_gate() -> None:
         total, cost = cart_to_proposal_inputs(cart)
         single = len({line.category for line in cart.lines}) == 1
         percent = ladder_percent(config, total, cost, cart.lines[0].category) if single else 0
-        run = uuid.uuid4()
-        offer = build_fixed_offer(run, cart, language, discount_percent=Decimal(percent))  # type: ignore[arg-type]
+        run, expires = uuid.uuid4(), date(2026, 12, 24)
+        offer = build_fixed_offer(
+            run,
+            cart,
+            language,  # type: ignore[arg-type]
+            discount_percent=Decimal(percent),
+            coupon_expires=expires,
+        )
         decision = evaluate(offer, config, now=datetime.now(UTC), ledger=InMemoryGateLedger())
         assert decision.outcome is not Outcome.REJECT, (cart, decision)
         assert offer.proposed_discount_percent <= config.hard_cap_percent  # type: ignore[operator]
         expected = Outcome.NEEDS_APPROVAL if percent > 10 else Outcome.AUTO_APPROVE
         assert decision.outcome is expected, (cart, decision)
         assert offer.customer_message == with_coupon_line(
-            FIXED_REMINDERS[language], language, Decimal(percent), str(run)
+            FIXED_REMINDERS[language], language, Decimal(percent), str(run), expires
         )
         offered.add(Decimal(percent))
     assert {Decimal(0), Decimal(5), Decimal(15)} <= offered  # not vacuous
@@ -403,7 +409,11 @@ def test_fallback_proposal_carries_the_ladder_offer(h: Harness) -> None:
         ).one()
     assert Decimal(row.proposal["proposed_discount_percent"]) == 5
     assert row.proposal["customer_message"] == with_coupon_line(
-        FIXED_REMINDERS["en"], "en", Decimal(5), str(run_id)
+        FIXED_REMINDERS["en"],
+        "en",
+        Decimal(5),
+        str(run_id),
+        date.fromisoformat(row.proposal["coupon_expires"]),
     )
     assert row.gate_result["outcome"] == "auto_approve"
     assert h.provider.calls == 0

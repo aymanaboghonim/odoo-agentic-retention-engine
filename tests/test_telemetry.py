@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal, cast
+from zoneinfo import ZoneInfo
 
 import pytest
 import sqlalchemy as sa
@@ -39,6 +40,7 @@ from engine import erp_cli, telemetry
 from engine.approval_api import create_app
 from engine.auth import TokenVerifier
 from engine.config import normalize_database_url
+from engine.contact_rules import ContactRules
 from engine.coupon_code import coupon_code_for_run
 from engine.db import RunRepository, create_engine, upgrade_schema
 from engine.execution import (
@@ -282,6 +284,7 @@ def gate() -> Gate:
 
 RATE = Rate(Decimal("0.125"), Decimal("0.5"), "F-005")
 PRIVACY = PrivacySettings(30, PEPPER)
+ANY_HOUR = ContactRules(0, 24, ZoneInfo("UTC"), 7)
 ALLOW = AllowlistGuard(domains=frozenset({"example.test"}))
 
 
@@ -326,7 +329,7 @@ class Run:
                 Coupons(),
                 Dispatcher(),
                 ExecutionSettings(False, 1, erp_enabled=True),
-                erp=ErpExecution(PRIVACY, ALLOW, Recipients(), lambda: None),
+                erp=ErpExecution(PRIVACY, ALLOW, Recipients(), lambda: None, ANY_HOUR),
             ).execute_erp(self.run_id)
         else:
             ExecutionService(

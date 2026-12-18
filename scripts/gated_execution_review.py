@@ -543,7 +543,7 @@ def execute(args: argparse.Namespace) -> None:
             engine,
             reader,
             _gate(engine),
-            OdooCouponCreator(client, settings),
+            OdooCouponCreator(client),
             TestChannelDispatcher(telegram, mailpit),
             execution_settings,
         )

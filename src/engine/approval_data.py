@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -33,6 +34,10 @@ def offer_from_record(record: dict[str, Any]) -> OfferProposal:
         if message is not None and not isinstance(message, str):
             raise ValueError("invalid message")
 
+        expires = record.get("coupon_expires")
+        if expires is not None and not isinstance(expires, str):
+            raise ValueError("invalid coupon expiry")
+
         def decimal_field(name: str, *, optional: bool) -> Decimal | None:
             value = record[name]
             if value is None and optional:
@@ -60,6 +65,7 @@ def offer_from_record(record: dict[str, Any]) -> OfferProposal:
             is_bulk=record["is_bulk"],
             customer_message=message,
             language=language,
+            coupon_expires=None if expires is None else date.fromisoformat(expires),
         )
     except (KeyError, ValueError, TypeError, InvalidOperation) as error:
         raise InvalidProposalSnapshot("invalid stored proposal") from error

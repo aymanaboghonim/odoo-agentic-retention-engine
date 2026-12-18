@@ -4,7 +4,7 @@ import ipaddress
 import json
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, cast
 from urllib.error import HTTPError, URLError
@@ -62,17 +62,25 @@ class OdooSettings:
         host = urlparse(values["ODOO_URL"]).hostname or ""
         if not _host_allowed(host, allowed):
             raise OdooConfigError("ODOO_URL host is not loopback or in ODOO_ALLOWED_HOSTS.")
-        raw_days = env.get("ODOO_COUPON_DAYS", "").strip()
-        days = int(raw_days) if raw_days else DEFAULT_COUPON_DAYS
-        if days < 1:
-            raise OdooConfigError("ODOO_COUPON_DAYS must be at least 1.")
         return cls(
             url=values["ODOO_URL"].rstrip("/"),
             database=values["ODOO_DB_NAME"],
             api_key=values["ODOO_API_KEY"],
             readonly_database_url=values["ODOO_READONLY_DATABASE_URL"],
-            coupon_days=days,
+            coupon_days=coupon_days_from_env(env),
         )
+
+
+def coupon_days_from_env(env: Mapping[str, str]) -> int:
+    """The days a coupon stays valid; the message states the date that this gives (#227)."""
+    raw = env.get("ODOO_COUPON_DAYS", "").strip()
+    try:
+        days = int(raw) if raw else DEFAULT_COUPON_DAYS
+    except ValueError as error:
+        raise OdooConfigError("ODOO_COUPON_DAYS must be an integer.") from error
+    if days < 1:
+        raise OdooConfigError("ODOO_COUPON_DAYS must be at least 1.")
+    return days
 
 
 def _host_allowed(host: str, allowed: tuple[str, ...]) -> bool:
@@ -112,18 +120,21 @@ class AbandonedCart:
     email_blacklisted: bool | None = None
     # The website's abandoned-cart delay; None means unknown (treated as not yet abandoned).
     abandoned_delay_hours: float | None = None
+    # The customer's IANA timezone in Odoo; None means not set (#227: use the shop's).
+    partner_timezone: str | None = None
 
     def age_hours(self, now: datetime) -> float:
         return (now - self.date_order).total_seconds() / 3600
 
 
+# F-113: res_partner.tz is the partner's timezone name, or NULL when it is not set.
 # F-056: Odoo 19 stores blacklisted addresses in mail_blacklist(email, active), matched on
 # res_partner.email_normalized; res_partner.phone exists and there is no mobile column.
 _CART_COLUMNS = """
 SELECT so.id, so.name, so.date_order, so.amount_total, so.company_id,
        cur.name AS currency, p.id AS partner_id, p.name AS partner_name,
        COALESCE(p.email, '') AS partner_email, COALESCE(p.phone, '') AS partner_phone,
-       p.lang AS language, w.cart_abandoned_delay AS abandoned_delay_hours,
+       p.lang AS language, p.tz AS partner_timezone, w.cart_abandoned_delay AS abandoned_delay_hours,
        EXISTS (
            SELECT 1 FROM mail_blacklist bl
            WHERE bl.active AND bl.email = p.email_normalized
@@ -324,6 +335,7 @@ class OdooReader:
                 if row.get("abandoned_delay_hours") is not None
                 else None
             ),
+            partner_timezone=row.get("partner_timezone") or None,
             lines=tuple(
                 CartLine(
                     product_id=line["product_id"],
@@ -678,15 +690,17 @@ class CouponRef:
 class OdooCouponCreator:
     """CouponCreator for the gated executor: one single-use Odoo coupon per approved offer."""
 
-    def __init__(self, client: JsonTwoClient, settings: OdooSettings) -> None:
+    def __init__(self, client: JsonTwoClient) -> None:
         self._client = client
-        self._settings = settings
 
     def create(self, approval: GateApproval, proposal: OfferProposal) -> str:
         if proposal.proposed_discount_percent is None:
             raise OdooApiError("Cannot create a coupon without a discount percent.")
+        # #227: the date that the approved message states, never a new one.
+        expires = proposal.coupon_expires
+        if expires is None or expires <= datetime.now(UTC).date():
+            raise OdooApiError("Cannot create a coupon without a future expiry date.")
         code = coupon_code_for_run(approval.run_id)
-        expires = datetime.now(UTC).date() + timedelta(days=self._settings.coupon_days)
         coupon = self._client.create_coupon(
             code=code,
             percent=proposal.proposed_discount_percent,

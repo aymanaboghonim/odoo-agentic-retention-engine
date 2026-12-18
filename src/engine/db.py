@@ -1027,6 +1027,26 @@ class RunRepository:
                 cancelled += 1
         return cancelled
 
+    def messaged_since(self, customer_id: str, *, since: datetime, except_run: uuid.UUID) -> bool:
+        """Did another run of this customer send, or perhaps send, a message since then? (#227)
+
+        Only `not_sent` proves that nothing went out; `started` and `unknown` count as sent.
+        """
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.select(runs.c.id)
+                .join(execution_effects, execution_effects.c.run_id == runs.c.id)
+                .where(
+                    runs.c.id != except_run,
+                    runs.c.customer_id == customer_id,
+                    execution_effects.c.effect == "message",
+                    execution_effects.c.status != "not_sent",
+                    execution_effects.c.updated_at >= since,
+                )
+                .limit(1)
+            ).first()
+        return row is not None
+
     def current_human_approval(self, run_id: uuid.UUID) -> str | None:
         """Return the approved gate fingerprint only while the stored snapshot still matches."""
         with self._engine.connect() as conn:

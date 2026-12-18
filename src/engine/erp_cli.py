@@ -19,13 +19,14 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 
 import sqlalchemy as sa
 
 from engine import telemetry
 from engine.channels import MailpitEmailAdapter, TelegramBotClient
+from engine.contact_rules import ContactRules
 from engine.db import RunRepository, create_engine
 from engine.execution import (
     AllowlistedDispatcher,
@@ -45,6 +46,7 @@ from engine.odoo import (
     OdooSettings,
     cart_snapshot,
     cart_to_proposal_inputs,
+    coupon_days_from_env,
 )
 from engine.policy import Gate, GateConfig, Outcome, as_dict
 from engine.privacy import AllowlistGuard, PiiTokenizer, PrivacySettings, consent_channel
@@ -122,7 +124,7 @@ class _Live:
             self.engine,
             self.reader,
             self.gate(),
-            OdooCouponCreator(JsonTwoClient(self.odoo), self.odoo),
+            OdooCouponCreator(JsonTwoClient(self.odoo)),
             _NoSyntheticDispatch(),
             settings,
             runtime=self.runtime,
@@ -131,6 +133,7 @@ class _Live:
                 self.allowlist,
                 AllowlistedDispatcher(self.allowlist, telegram, mailpit),
                 self.reader.verify_loyalty_module_installed,
+                ContactRules.from_env(self.env),
                 telegram_chat_id=self.env.get("ERP_TELEGRAM_CHAT_ID", ""),
             ),
         )
@@ -157,6 +160,7 @@ def preflight(live: _Live, args: argparse.Namespace) -> None:
     if version is None or int(version) < 11:
         raise ValueError("Engine DB schema is older than 0011; run the initialize service")
     ExecutionSettings.from_env(live.env)
+    rules = ContactRules.from_env(live.env)
     if live.env.get("EXECUTION_ERP_MODE") != "YES":
         raise ValueError("EXECUTION_ERP_MODE=YES is required")
     kind = consent_channel(args.channel)
@@ -176,7 +180,8 @@ def preflight(live: _Live, args: argparse.Namespace) -> None:
         loyalty = "missing (positive discounts will be rejected)"
     print(
         f"stage=preflight status=passed channel={args.channel} schema={version} "
-        f"website_sale_loyalty={loyalty}",
+        f"website_sale_loyalty={loyalty} "
+        f"contact_hours={rules.start_hour}-{rules.end_hour} cooldown_days={rules.cooldown_days}",
         flush=True,
     )
     print(
@@ -214,6 +219,7 @@ def _fixed_proposal(
         message=FIXED_MESSAGES[language],
         # #177, ADR-0035: the ladder's offer (single category checked above); the gate re-checks.
         discount_percent=gate.offer_percent(total, cost, cart.lines[0].category),
+        coupon_expires=datetime.now(UTC).date() + timedelta(days=coupon_days_from_env(live.env)),
     )
     decision = gate.evaluate(offer, now=datetime.now(UTC))
     record = json.loads(json.dumps(asdict(offer), default=str))

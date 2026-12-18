@@ -5,7 +5,7 @@ import os
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from email.message import EmailMessage
 
@@ -26,6 +26,7 @@ from engine.execution import (
     TestChannelDispatcher,
     TestDestination,
 )
+from engine.fixed_rule import with_coupon_line
 from engine.gate_ledger import InMemoryGateLedger
 from engine.odoo import AbandonedCart, CartLine, cart_snapshot
 from engine.policy import Gate, GateApproval, GateConfig, OfferProposal, as_dict
@@ -127,7 +128,12 @@ class Dispatcher:
 
 
 def _create_run(
-    engine: sa.Engine, *, discount: str = "0", approve: bool = True, channel: str = "mailpit"
+    engine: sa.Engine,
+    *,
+    discount: str = "0",
+    approve: bool = True,
+    channel: str = "mailpit",
+    stored_expiry: tuple[date | None] | None = None,
 ) -> tuple[uuid.UUID, Gate, AbandonedCart]:
     repo = RunRepository(engine)
     cart = _cart()
@@ -143,8 +149,9 @@ def _create_run(
     ]:
         repo.transition(run.id, current, new, actor="test")
     message = "Your cart is waiting."
+    expires = datetime.now(UTC).date() + timedelta(days=7)
     if Decimal(discount) > 0:
-        message += f"\n\nCoupon code for {discount}% discount: {coupon_code_for_run(str(run.id))}"
+        message = with_coupon_line(message, "en", Decimal(discount), str(run.id), expires)
     offer = OfferProposal(
         run_id=str(run.id),
         customer_id="9",
@@ -156,6 +163,9 @@ def _create_run(
         eligible_unit_cost_total=Decimal("40"),
         proposed_discount_percent=Decimal(discount),
         customer_message=message,
+        coupon_expires=(
+            stored_expiry[0] if stored_expiry else expires if Decimal(discount) > 0 else None
+        ),
     )
     proposal = json.loads(json.dumps(asdict(offer), default=str))
     proposal.update(
@@ -261,6 +271,25 @@ def test_repeated_execution_does_not_repeat_completed_effects(db: sa.Engine) -> 
             service.execute(run_id, destination=destination)
         assert coupons.calls == 0
         assert len(dispatcher.calls) == 1
+    finally:
+        _clean(db, run_id)
+
+
+@pytest.mark.parametrize("stored", [None, "today", "other"])
+def test_coupon_expiry_must_be_stated_and_in_the_future(db: sa.Engine, stored: str | None) -> None:
+    """CR-4: no claim, coupon or message when the approved text and the stored date differ."""
+    today = datetime.now(UTC).date()
+    expires = {"today": today, "other": today + timedelta(days=30)}.get(stored or "")
+    run_id, gate, cart = _create_run(db, discount="5", stored_expiry=(expires,))
+    coupons, dispatcher = Coupons(), Dispatcher()
+    try:
+        with pytest.raises(ExecutionError, match="expiry"):
+            _service(db, gate, Carts(cart), coupons, dispatcher).execute(
+                run_id,
+                destination=TestDestination("mailpit", MAILPIT_REVIEW_RECIPIENT, confirmed=True),
+            )
+        assert coupons.calls == 0 and dispatcher.calls == []
+        assert RunRepository(db).get_run(run_id).state is RunState.REJECTED
     finally:
         _clean(db, run_id)
 

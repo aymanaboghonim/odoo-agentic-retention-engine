@@ -168,7 +168,7 @@ def test_activity_and_coupon_created_through_json2(world: dict[str, Any]) -> Non
         InMemoryGateLedger(),
     )
     approval = gate.issue_approval(proposal, now=datetime.now(UTC), human_approved=True)
-    code = OdooCouponCreator(client, world["settings"]).create(approval, proposal)
+    code = OdooCouponCreator(client).create(approval, proposal)
     cards = cast(
         list[dict[str, Any]],
         client.call(

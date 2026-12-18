@@ -159,6 +159,7 @@ Owner decisions (2026-11-17): the model comes through the S3 backups bucket; cha
     | `EXECUTION_ALLOWLIST_DOMAINS` | `example.test` |
     | `ERP_SCAN_CHANNEL` | `email` (Mailpit is the email transport, not a channel) |
     | `CAMPAIGN_COOLDOWN_DAYS` | `7` |
+    | `CONTACT_ALLOWED_HOURS` (#227: `execute` refuses outside these hours on the customer's clock and leaves the run as it is) | `10-20` |
     | `PRIVACY_RETENTION_DAYS` | `30` |
     | `GATE_TIMEZONE`, `GATE_CURRENCY`, `GATE_DAILY_BUDGET` | `Asia/Riyadh`, `USD`, `450` |
     | `GATE_CATEGORY_MIN_MARGINS` | `{"Furniture / Office":"0.2"}` |

@@ -5,7 +5,7 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import StrEnum
 from typing import Any, Literal, Protocol
@@ -207,6 +207,8 @@ class OfferProposal:
     is_bulk: bool = False
     customer_message: str | None = None
     language: Literal["en", "ar"] = "en"
+    # #227: the last valid day of the coupon; the message states it and Odoo stores it.
+    coupon_expires: date | None = None
 
     def fingerprint(self) -> str:
         canonical = json.dumps(asdict(self), default=str, sort_keys=True, ensure_ascii=True)

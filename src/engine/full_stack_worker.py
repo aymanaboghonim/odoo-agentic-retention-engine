@@ -17,6 +17,7 @@ from sqlalchemy.exc import ArgumentError
 from engine import container_stats, telemetry
 from engine.breaker import BreakerSettings, run_breaker
 from engine.config import EngineConfig
+from engine.contact_rules import cooldown_days_from_env
 from engine.db import RunRepository, create_engine
 from engine.odoo import JsonTwoClient, OdooReader, OdooSettings
 from engine.privacy import CONSENT_CHANNELS, ConsentChannel, PrivacySettings
@@ -101,12 +102,7 @@ class ErpScanSettings:
         channel = env.get("ERP_SCAN_CHANNEL", "").strip()
         if channel not in CONSENT_CHANNELS:
             raise ValueError("ERP_SCAN_CHANNEL must be email or telegram")
-        try:
-            cooldown = int(env["CAMPAIGN_COOLDOWN_DAYS"])
-        except (KeyError, ValueError) as error:
-            raise ValueError("CAMPAIGN_COOLDOWN_DAYS must be set to an integer") from error
-        if cooldown < 1:
-            raise ValueError("CAMPAIGN_COOLDOWN_DAYS must be at least 1")
+        cooldown = cooldown_days_from_env(env)
         return cls(
             PrivacySettings.from_env(env),
             "email" if channel == "email" else "telegram",

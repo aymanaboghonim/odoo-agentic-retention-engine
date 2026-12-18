@@ -15,6 +15,7 @@ from sqlalchemy import Engine
 from engine import telemetry
 from engine.approval_data import offer_from_record, snapshot_hash
 from engine.channels import EmailPort, TelegramMessageSender
+from engine.contact_rules import ContactRules
 from engine.coupon_code import coupon_code_for_run
 from engine.db import (
     ApprovalConflict,
@@ -23,7 +24,7 @@ from engine.db import (
     RunRepository,
     effect_message_id,
 )
-from engine.fixed_rule import FIXED_SCHEMA
+from engine.fixed_rule import FIXED_SCHEMA, coupon_expiry_text
 from engine.odoo import AbandonedCart, cart_snapshot, cart_to_proposal_inputs
 from engine.policy import Gate, GateApproval, GateRejected, OfferProposal
 from engine.privacy import (
@@ -73,6 +74,14 @@ class PrivacyRejected(ExecutionError):
     """A Q12 consent, blacklist, erasure, allowlist, or PII token control refused execution."""
 
 
+class OutsideContactHours(ExecutionError):
+    """It is too early or too late on the customer's clock; the run can be executed later."""
+
+
+class ContactCooldown(ExecutionError):
+    """Another message went to this customer, or may have, inside the cooldown."""
+
+
 class ReadinessRejected(ExecutionError):
     """An ERP readiness preflight (for example F-042 loyalty module) failed."""
 
@@ -109,6 +118,7 @@ class ErpExecution:
     allowlist: AllowlistGuard
     dispatcher: RecipientPort
     loyalty_ready: Callable[[], None]
+    contact: ContactRules
     # Odoo has no customer Telegram field: ERP Telegram goes to this allowlisted chat only.
     telegram_chat_id: str = field(default="", repr=False)
 
@@ -300,6 +310,12 @@ class ExecutionSettings:
         )
 
 
+def _revalidation_reason(error: ExecutionError) -> str:
+    if isinstance(error, (OutsideContactHours, ContactCooldown)):
+        return "execution_contact_revalidation_failed"
+    return "execution_privacy_revalidation_failed"
+
+
 @dataclass(frozen=True)
 class ExecutionResult:
     run_id: uuid.UUID
@@ -439,8 +455,11 @@ class ExecutionService:
             cart = self._check_cart(record.proposal, proposal, now)
             if test_destination is None:
                 recipient = self._erp_recipient(record.proposal, proposal, cart, channel)
+                self._check_contact(run_id, proposal, cart, now)
                 if needs_coupon:
                     self._loyalty_ready()
+            if needs_coupon:
+                self._check_coupon_expiry(proposal, now)
             if proposal.customer_message is not None:
                 # Validate tokens before any claim; the text itself is discarded here.
                 self._rehydrate(record.proposal, proposal.customer_message, cart)
@@ -459,10 +478,15 @@ class ExecutionService:
                 },
             )
             raise ExecutionError("current financial gate rejected execution") from error
+        except OutsideContactHours:
+            # #227: nothing is wrong with the offer, so the run waits for the next allowed hour.
+            raise
         except ExecutionError as error:
             reason = (
                 "execution_privacy_rejected"
                 if isinstance(error, PrivacyRejected)
+                else "execution_cooldown_rejected"
+                if isinstance(error, ContactCooldown)
                 else "execution_readiness_rejected"
                 if isinstance(error, ReadinessRejected)
                 else "execution_context_rejected"
@@ -507,10 +531,9 @@ class ExecutionService:
                     current = self._erp_recipient(record.proposal, proposal, before_coupon, channel)
                     if current.destination_hash != destination_hash:
                         raise PrivacyRejected("recipient changed since the execution claim")
-                except ExecutionError:
-                    self._runs.fail(
-                        run_id, reason="execution_privacy_revalidation_failed", actor="worker"
-                    )
+                    self._check_contact(run_id, proposal, before_coupon, datetime.now(UTC))
+                except ExecutionError as error:
+                    self._runs.fail(run_id, reason=_revalidation_reason(error), actor="worker")
                     raise
             code = self._run_effect(
                 run_id,
@@ -533,8 +556,9 @@ class ExecutionService:
                 fresh = self._erp_recipient(record.proposal, proposal, live, channel)
                 if fresh.destination_hash != destination_hash:
                     raise PrivacyRejected("recipient changed since the execution claim")
-        except ExecutionError:
-            self._runs.fail(run_id, reason="execution_privacy_revalidation_failed", actor="worker")
+                self._check_contact(run_id, proposal, live, datetime.now(UTC))
+        except ExecutionError as error:
+            self._runs.fail(run_id, reason=_revalidation_reason(error), actor="worker")
             raise
         if test_destination is not None:
             target = test_destination
@@ -654,6 +678,30 @@ class ExecutionService:
             return rehydrate(text, token_map, cart)
         except PrivacyError as error:
             raise PrivacyRejected(str(error)) from error
+
+    def _check_contact(
+        self, run_id: uuid.UUID, proposal: OfferProposal, cart: AbandonedCart, now: datetime
+    ) -> None:
+        """CR-1, CR-3: the cooldown, then the allowed hours on the customer's clock."""
+        rules = cast(ErpExecution, self._erp).contact
+        if self._runs.messaged_since(
+            proposal.customer_id, since=rules.cooldown_start(now), except_run=run_id
+        ):
+            raise ContactCooldown("customer was contacted inside the cooldown")
+        if not rules.allows(now, cart.partner_timezone):
+            raise OutsideContactHours(
+                f"outside the allowed contact hours ({rules.start_hour}:00 to "
+                f"{rules.end_hour}:00, customer's local time); execute the run again later"
+            )
+
+    @staticmethod
+    def _check_coupon_expiry(proposal: OfferProposal, now: datetime) -> None:
+        """CR-4: the approved message states the expiry that Odoo will store, not yet reached."""
+        expires = proposal.coupon_expires
+        if expires is None or expires <= now.astimezone(UTC).date():
+            raise ExecutionError("approved coupon has no future expiry date")
+        if coupon_expiry_text(proposal.language, expires) not in (proposal.customer_message or ""):
+            raise ExecutionError("approved message does not state the coupon expiry")
 
     def _loyalty_ready(self) -> None:
         try:
