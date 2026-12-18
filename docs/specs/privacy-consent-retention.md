@@ -43,7 +43,7 @@ Non-goals: legal jurisdiction selection for commercial launch, OIDC/Cognito oper
 | PR-2 | Outbound `AllowlistGuard` fails closed for unapproved email domains/addresses or Telegram chat IDs. | `test_allowlist_guard_blocks_unapproved_recipients` |
 | PR-3 | Expired terminal runs (`retention_expires_at <= now`) are cascade-deleted across all Engine DB child tables without removing active non-expired runs. | `test_retention_ttl_sweeper_cascades_expired_runs_only` |
 | PR-4 | Right-to-erasure cascade-deletes all customer runs, child tables, and consents, and writes a hashed tombstone that blocks repeat ERP scans. | `test_right_to_erasure_purges_all_customer_rows_and_blocks_rescan` |
-| PR-5 | Generalized `erp` scanner suppresses customers already in an active run or within `CAMPAIGN_COOLDOWN_DAYS`, and skips missing-email or recent carts. | `test_erp_scanner_filters_and_suppresses_duplicates` |
+| PR-5 | Generalized `erp` scanner suppresses customers already in an active run or within `CAMPAIGN_COOLDOWN_DAYS`, and skips missing-email or recent carts. A cart that already had a run counts as `already_run`, so scanned = created + skipped (#231). | `test_scan_counts_a_cart_that_already_had_a_run`, `test_erp_scanner_filters_and_suppresses_duplicates` |
 | PR-6 | Positive-discount ERP readiness preflight fails closed when `website_sale_loyalty` is not `installed` (`F-042`). | `test_loyalty_module_readiness_preflight` |
 | PR-7 | `scripts/erp_minimal_fixtures.py` exercises all 6 minimal deterministic edge-case scenarios via Odoo API only (zero SQL writes) and preserves run governance (`--preflight-only`). | `test_minimal_fixtures_cover_six_scenarios_via_api_only` |
 

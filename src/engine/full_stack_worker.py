@@ -32,6 +32,7 @@ from engine.reconcile_evidence import (
 )
 from engine.reconcile_stage import ReconcileStage
 from engine.runtime_state import RuntimeGuard, RuntimeStateRepository
+from engine.stale_runs import close_changed_cart_runs
 from engine.synthetic_scan import ErpCartScanner, SyntheticCartScanner
 from engine.worker import GuardedScan, Heartbeat, ScanPage, run_scheduled_scans
 
@@ -190,6 +191,13 @@ def main(argv: list[str] | None = None) -> None:
             cancelled = repo.expire_approvals()
             if cancelled:
                 logging.info("stage=expire-approvals cancelled=%d", cancelled)
+            # Spec AS-8 (#231): a waiting ERP run whose cart changed no longer blocks its customer.
+            if settings.scan_mode == "erp":
+                swept = close_changed_cart_runs(
+                    engine, reader, now=datetime.now(UTC), limit=settings.page_size
+                )
+                if swept.closed:
+                    logging.info("stage=stale-runs closed=%d", swept.closed)
             # Spec KS-5: may trip active to fallback_fixed_rule; never re-enables.
             run_breaker(engine, runtime, breaker_settings, now=datetime.now(UTC))
             # #132, ADR-0030: resolve held runs every RECONCILE_INTERVAL_MINUTES; never resends.

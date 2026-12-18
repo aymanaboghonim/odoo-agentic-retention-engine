@@ -31,6 +31,7 @@ The named tests are implementation acceptance tests; they do not exist yet and m
 | AS-5 | Immediately before execution, all safety-gate checks are re-evaluated; human approval cannot override a hard rejection or a failed margin or usage cap. | `test_execution_rechecks_safety_gate` |
 | AS-6 | Repeated handling of a run or decision cannot create duplicate coupons or dispatches for that run. | `test_duplicate_trigger_has_no_repeated_side_effect` (`tests/test_privacy_consent_retention.py`), `test_coupon_creation_is_idempotent_by_code` |
 | AS-7 | A failed or interrupted run is not reported as completed; its failure is recorded and exposed to the caller or operator. | `test_failed_run_has_explicit_failure_outcome` |
+| AS-8 | An ERP run that waits for an operator (`received` or `evaluating_policy`) is ended by the worker when its cart is gone, no longer abandoned, or differs from the proposal's snapshot: `received` becomes `cancelled`, `evaluating_policy` becomes `rejected`, with the reason in the audit event (#231). A failed Odoo read ends nothing. | `test_waiting_run_with_a_changed_cart_is_closed` |
 
 ## Behavior
 
