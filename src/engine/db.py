@@ -919,7 +919,20 @@ class RunRepository:
             )
 
     def orphan_coupons(self, *, limit: int = 50) -> list[uuid.UUID]:
-        """REC-10: runs failed as message-not-sent whose confirmed coupon is still active."""
+        """REC-10: failed runs with an active coupon whose message was not sent, or never started.
+
+        The journal commits `started` before each send, so no message row means no send.
+        """
+        message = execution_effects.alias("message")
+        maybe_sent = (
+            sa.select(message.c.run_id)
+            .where(
+                message.c.run_id == runs.c.id,
+                message.c.effect == "message",
+                message.c.status != "not_sent",
+            )
+            .exists()
+        )
         with self._engine.connect() as conn:
             return list(
                 conn.execute(
@@ -927,7 +940,7 @@ class RunRepository:
                     .join(execution_effects, execution_effects.c.run_id == runs.c.id)
                     .where(
                         runs.c.state == RunState.FAILED.value,
-                        runs.c.failure_reason == "reconciled_message_not_sent",
+                        ~maybe_sent,
                         execution_effects.c.effect == "coupon",
                         execution_effects.c.status == "confirmed",
                         execution_effects.c.coupon_deactivated_at.is_(None),

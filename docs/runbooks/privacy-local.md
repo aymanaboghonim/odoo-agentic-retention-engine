@@ -57,7 +57,7 @@ It creates six scenarios (`eligible`, `missing-email`, `blacklisted`, `recent`, 
 
 ## Live ERP flow on the isolated stack
 
-Set the Q12 values in `.env` (`PRIVACY_RETENTION_DAYS`, `PRIVACY_TOMBSTONE_PEPPER`, `CAMPAIGN_COOLDOWN_DAYS`, `CONTACT_ALLOWED_HOURS`, `ERP_SCAN_CHANNEL`, `EXECUTION_ALLOWLIST_DOMAINS`). Keep `SCAN_MODE`, `PROPOSAL_ERP_MODE`, and `EXECUTION_ERP_MODE` out of `.env`. Enable them per command, so the running worker stays synthetic. Rebuild the images and run `initialize` once to migrate to `0011`.
+Set the Q12 values in `.env` (`PRIVACY_RETENTION_DAYS`, `PRIVACY_TOMBSTONE_PEPPER`, `CAMPAIGN_COOLDOWN_DAYS`, `CART_MAX_RUNS`, `CONTACT_ALLOWED_HOURS`, `ERP_SCAN_CHANNEL`, `EXECUTION_ALLOWLIST_DOMAINS`). Keep `SCAN_MODE`, `PROPOSAL_ERP_MODE`, and `EXECUTION_ERP_MODE` out of `.env`. Enable them per command, so the running worker stays synthetic. Rebuild the images and run `initialize` once to migrate to `0011`.
 
 ```bash
 DC="docker compose --project-name poc68-isolated --env-file .env -f deploy/full-stack-compose.yml"
