@@ -229,7 +229,17 @@ class LedgerPeek(Protocol):
 
 
 _DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٪٫", "0123456789%.")
-_PERCENT = re.compile(r"(\d+(?:\.\d+)?)\s*(?:%|percent(?:age)?\b)", re.IGNORECASE)
+# #226: one figure, with its decimal or thousands separators ("10.5%", "10,5%", "١٠٫٥٪").
+# The sign may also come first, as in Arabic text ("٪١٥"), but not after another figure.
+_FIGURE = r"\d+(?:[.,،٬]\d+)*"
+_PERCENT = re.compile(
+    rf"({_FIGURE})\s*(?:%|percent(?:age)?\b)|(?<!\d)(?<!\d\s)%\s?({_FIGURE})", re.IGNORECASE
+)
+_DECIMAL_FIGURE = re.compile(r"\d+(?:[.,،]\d{1,2})?")
+# A separator between two digits belongs to a figure; anywhere else it ends a clause.
+_CLAUSE_END = re.compile(
+    r"(?<!\d)[.,،]+|[.,،]+(?!\d)|[!?؟;\n]+|\b(?:but|however|although|and)\b|لكن|ولكن|بس"
+)
 _CLAIM_PATTERNS = (
     re.compile(
         r"\b(?:apply|applied|offer|offering|grant|granted|give|gave|provide|provided|"
@@ -264,12 +274,15 @@ def message_discount_problem(message: str | None, proposed: Decimal) -> bool:
     if not message:
         return False
     normalized = message.translate(_DIGITS).casefold()
-    clauses = re.split(r"[.!?؟;،,\n]+|\b(?:but|however|although|and)\b|لكن|ولكن|بس", normalized)
-    for clause in clauses:
+    for clause in _CLAUSE_END.split(normalized):
         if _NEGATION.search(clause):
             continue
         for match in _PERCENT.finditer(clause):
-            if Decimal(match.group(1)) != proposed:
+            figure = match.group(1) or match.group(2)
+            # An ambiguous figure ("1,000%", "3,10,5%") is never read as the approved one.
+            if not _DECIMAL_FIGURE.fullmatch(figure):
+                return True
+            if Decimal(re.sub("[,،]", ".", figure)) != proposed:
                 return True
         if proposed <= 0 and any(pattern.search(clause) for pattern in _CLAIM_PATTERNS):
             return True
