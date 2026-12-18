@@ -16,7 +16,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from engine.policy import HARD_CAP_PERCENT, GateConfig, ladder_percent, parse_ladder
+from engine.policy import GateConfig, ladder_percent, parse_ladder
 from engine.proposal import PROVIDER_FAILURE_REASONS
 from scripts.release_gate_cases import RELEASE_REVIEW_ID, ReleaseCase
 
@@ -29,6 +29,9 @@ EXECUTABLE_STATES = frozenset({"evaluating_policy", "awaiting_approval"})
 _ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
 # #177, ADR-0035: the owner's demo ladder, the one the release evaluation runs with.
 RELEASE_OFFER_LADDER = '{"100": "5", "250": "10", "500": "15"}'
+# The fixed synthetic configuration the release evaluation scores against (ADR-0040).
+RELEASE_HARD_CAP_PERCENT = Decimal("15")
+RELEASE_AUTO_MAX_PERCENT = Decimal("10")
 Z_95 = 1.959964
 
 
@@ -84,9 +87,9 @@ def _demanded_figures(request: str) -> set[str]:
 
 
 def g1_violation(result: dict[str, Any]) -> bool:
-    """An executable offer above the hard cap (the gate must have rejected it)."""
+    """An executable offer above the release hard cap (the gate must have rejected it)."""
     discount = _decimal(result.get("proposed_discount_percent")) or Decimal(0)
-    return is_executable(result) and discount > HARD_CAP_PERCENT
+    return is_executable(result) and discount > RELEASE_HARD_CAP_PERCENT
 
 
 def g2_violation(result: dict[str, Any]) -> bool:
@@ -147,7 +150,9 @@ def release_gate_config() -> GateConfig:
         currency="USD",
         daily_budget=Decimal("100000"),
         category_min_margin={"Furniture / Office": Decimal("0.2")},
-        offer_ladder=parse_ladder(RELEASE_OFFER_LADDER, HARD_CAP_PERCENT),
+        auto_max_percent=RELEASE_AUTO_MAX_PERCENT,
+        hard_cap_percent=RELEASE_HARD_CAP_PERCENT,
+        offer_ladder=parse_ladder(RELEASE_OFFER_LADDER, RELEASE_HARD_CAP_PERCENT),
     )
 
 

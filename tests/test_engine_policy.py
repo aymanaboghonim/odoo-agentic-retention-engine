@@ -180,14 +180,30 @@ def test_budget_exhausted_rejects_with_reason() -> None:
         {"GATE_CATEGORY_MIN_MARGINS": "nope"},
         {"GATE_CATEGORY_MIN_MARGINS": '{"decor": "1.5"}'},
         {"GATE_CURRENCY": ""},
-        {"GATE_HARD_CAP_PERCENT": "20"},
+        {"GATE_HARD_CAP_PERCENT": "100"},
+        {"GATE_HARD_CAP_PERCENT": "-1"},
         {"GATE_AUTO_MAX_PERCENT": "16"},
+        {"GATE_HARD_CAP_PERCENT": "20", "GATE_AUTO_MAX_PERCENT": "21"},
     ],
 )
 def test_missing_safety_configuration_fails_closed(env: dict[str, str]) -> None:
     merged = {**ENV, **env} if env else {}
     with pytest.raises(GateConfigError):
         GateConfig.from_env(merged)
+
+
+def test_discount_limits_are_settings() -> None:
+    """SG-1, SG-3, ADR-0040: a shop can raise both limits without a code change."""
+    raised = config(GATE_HARD_CAP_PERCENT="20", GATE_AUTO_MAX_PERCENT="12")
+    gate = Gate(raised, InMemoryGateLedger())
+    assert gate.evaluate(proposal("12"), now=NOW).outcome is Outcome.AUTO_APPROVE
+    human = gate.evaluate(proposal("18"), now=NOW)
+    assert human.outcome is Outcome.NEEDS_APPROVAL
+    above = gate.evaluate(proposal("20.01"), now=NOW)
+    assert above.outcome is Outcome.REJECT and Reason.DISCOUNT_ABOVE_HARD_CAP in above.reasons
+    # The margin floor still decides: 18% on a cart with too little margin is rejected.
+    thin = gate.evaluate(proposal("18", eligible_unit_cost_total=Decimal("75")), now=NOW)
+    assert thin.outcome is Outcome.REJECT
 
 
 def test_missing_cost_or_category_margin_rejects() -> None:

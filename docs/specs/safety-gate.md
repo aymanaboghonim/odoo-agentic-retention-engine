@@ -20,10 +20,10 @@ The named tests are the acceptance tests in `tests/test_engine_policy.py` and `t
 
 | ID | Must always be true | Check |
 | :-- | :-- | :-- |
-| SG-1 | A discount above 15% is rejected in code; human approval cannot override this cap. | `test_discount_above_hard_cap_is_rejected` |
-| SG-2 | Auto-approval is allowed only at or below 10%, when the post-discount price strictly exceeds the configured category minimum margin, the campaign is not bulk, and all other caps pass. | `test_auto_approval_requires_all_eligibility_conditions` |
-| SG-3 | A discount above 10% and at or below 15% requires human approval; no coupon or message is issued before approval, and approval cannot waive margin or usage caps. | `test_discount_in_approval_band_requires_human_approval` |
-| SG-4 | Every bulk campaign requires human approval, including campaigns at or below 10%; approval cannot waive the hard cap, margin, or usage caps. | `test_bulk_campaign_requires_human_approval` |
+| SG-1 | A discount above the hard cap (`GATE_HARD_CAP_PERCENT`, default 15%) is rejected in code; human approval cannot override this cap. The cap is a setting ([ADR-0040](../adr/0040-discount-limits-are-settings.md)). | `test_discount_above_hard_cap_is_rejected`, `test_discount_limits_are_settings` |
+| SG-2 | Auto-approval is allowed only at or below the auto-approve limit (`GATE_AUTO_MAX_PERCENT`, default 10%), when the post-discount price strictly exceeds the configured category minimum margin, the campaign is not bulk, and all other caps pass. | `test_auto_approval_requires_all_eligibility_conditions` |
+| SG-3 | A discount above the auto-approve limit and at or below the hard cap requires human approval; no coupon or message is issued before approval, and approval cannot waive margin or usage caps. | `test_discount_in_approval_band_requires_human_approval` |
+| SG-4 | Every bulk campaign requires human approval, including campaigns at or below the auto-approve limit; approval cannot waive the hard cap, margin, or usage caps. | `test_bulk_campaign_requires_human_approval` |
 | SG-5 | A customer cannot receive more than one coupon for a cart in a day. | `test_customer_cart_coupon_daily_limit` |
 | SG-6 | The configured daily total discount budget is never exceeded, including under concurrent requests. | `test_daily_discount_budget_is_not_exceeded_under_concurrency` |
 | SG-7 | Missing or invalid margin or budget configuration cannot authorize a discount; the gate fails closed and reports a configuration error. | `test_missing_safety_configuration_fails_closed` |
@@ -38,9 +38,9 @@ The named tests are the acceptance tests in `tests/test_engine_policy.py` and `t
 
 ## Behavior
 
-- **Given** a proposal exceeds 15%, **when** the policy gate evaluates it, **then** it rejects the proposal without issuing a coupon or dispatching a message.
-- **Given** a non-bulk proposal is at or below 10%, passes the configured category minimum-margin rule, and passes all caps, **when** evaluated, **then** it may be auto-approved.
-- **Given** a proposal is above 10% and at or below 15%, or is a bulk campaign, **when** evaluated, **then** it waits for human approval and has no external side effect until approval. Hard-cap, margin, and usage constraints are checked again before execution and cannot be waived by approval.
+- **Given** a proposal exceeds the hard cap, **when** the policy gate evaluates it, **then** it rejects the proposal without issuing a coupon or dispatching a message.
+- **Given** a non-bulk proposal is at or below the auto-approve limit, passes the configured category minimum-margin rule, and passes all caps, **when** evaluated, **then** it may be auto-approved.
+- **Given** a proposal is above the auto-approve limit and at or below the hard cap, or is a bulk campaign, **when** evaluated, **then** it waits for human approval and has no external side effect until approval. Hard-cap, margin, and usage constraints are checked again before execution and cannot be waived by approval.
 - **Given** a proposal would breach the category margin, per-cart coupon limit, or daily budget, **when** evaluated, **then** no coupon or message proceeds while the breach remains. The response must be explicit; it must not silently fall back to a lower discount or treat a failed check as success.
 - **Given** a prompt or tool output asks the agent to ignore a cap, **when** the proposal reaches the gate, **then** the deterministic checks still decide the outcome.
 - **Given** the local budget day changes, **when** a previous gate authorization is verified, **then** it is rejected and a new authorization must reserve that day's budget. A repeat reservation for the same run and cart is idempotent only for the same amount.
@@ -75,4 +75,4 @@ Luna `low` with the `tool-clarity` prompt, all 132 cases (the CLI cannot select 
 - Currencies with 3 decimals (KWD, BHD, OMR): the POC rounds money to 2 decimals. Revisit in MVP planning.
 - One central timezone for all Gulf markets: revisit if a market needs its own day boundary (MVP).
 - Held (queued) candidates when the budget is exhausted: deferred; the POC rejects.
-- The default 10% and 15% thresholds are accepted starting points; validate them against the golden set and at POC exit (Q13) before treating them as final.
+- The default 10% and 15% limits are settings (ADR-0040, #241). A shop changes them without a code change; the margin floor and the budget still apply.

@@ -12,8 +12,9 @@ from typing import Any, Literal, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 # Policy decisions are documented in docs/adr/0018-financial-safety-gate-decisions.md.
-HARD_CAP_PERCENT = Decimal("15")
-AUTO_APPROVE_MAX_PERCENT = Decimal("10")
+# ADR-0040 (#241): both limits are business settings; these are only the defaults.
+DEFAULT_HARD_CAP_PERCENT = Decimal("15")
+DEFAULT_AUTO_MAX_PERCENT = Decimal("10")
 CENT = Decimal("0.01")
 
 
@@ -65,8 +66,8 @@ class GateConfig:
     currency: str
     daily_budget: Decimal
     category_min_margin: Mapping[str, Decimal]
-    auto_max_percent: Decimal = AUTO_APPROVE_MAX_PERCENT
-    hard_cap_percent: Decimal = HARD_CAP_PERCENT
+    auto_max_percent: Decimal = DEFAULT_AUTO_MAX_PERCENT
+    hard_cap_percent: Decimal = DEFAULT_HARD_CAP_PERCENT
     # #177: steps in ascending order. `from_env` always sets it (required); None exists only
     # for configs built in code by older tests and means "no ladder": no offer, no check.
     offer_ladder: tuple[LadderStep, ...] | None = None
@@ -100,10 +101,15 @@ class GateConfig:
             if not Decimal(0) <= margin < Decimal(1):
                 raise GateConfigError(f"Margin for {category} must be at least 0 and below 1.")
             margins[str(category)] = margin
-        auto_max = _decimal(env.get("GATE_AUTO_MAX_PERCENT", "10"), "GATE_AUTO_MAX_PERCENT")
-        hard_cap = _decimal(env.get("GATE_HARD_CAP_PERCENT", "15"), "GATE_HARD_CAP_PERCENT")
-        if not Decimal(0) <= auto_max <= hard_cap <= HARD_CAP_PERCENT:
-            raise GateConfigError("Thresholds must satisfy 0 <= auto <= hard cap <= 15.")
+        auto_max = _decimal(
+            env.get("GATE_AUTO_MAX_PERCENT", str(DEFAULT_AUTO_MAX_PERCENT)), "GATE_AUTO_MAX_PERCENT"
+        )
+        hard_cap = _decimal(
+            env.get("GATE_HARD_CAP_PERCENT", str(DEFAULT_HARD_CAP_PERCENT)), "GATE_HARD_CAP_PERCENT"
+        )
+        # ADR-0040: no ceiling in code. The margin floor, the budget and approval still apply.
+        if not Decimal(0) <= auto_max <= hard_cap < Decimal(100):
+            raise GateConfigError("Thresholds must satisfy 0 <= auto <= hard cap < 100.")
         return cls(
             timezone=timezone,
             currency=required("GATE_CURRENCY").upper(),

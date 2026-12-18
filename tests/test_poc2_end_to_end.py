@@ -28,7 +28,7 @@ from engine.execution import (
 from engine.gate_ledger import PostgresGateLedger
 from engine.odoo import AbandonedCart, CartLine
 from engine.policy import (
-    HARD_CAP_PERCENT,
+    DEFAULT_HARD_CAP_PERCENT,
     Gate,
     GateApproval,
     GateConfig,
@@ -246,7 +246,9 @@ def generate(
     # demand above the cap (16) keeps a 5% ladder: the model's 16% is ignored and its text is
     # rejected by SG-10.
     ladder = "{}" if discount == 0 else f'{{"1": "{discount if discount <= 15 else 5}"}}'
-    gate._config = replace(gate._config, offer_ladder=parse_ladder(ladder, HARD_CAP_PERCENT))
+    gate._config = replace(
+        gate._config, offer_ladder=parse_ladder(ladder, DEFAULT_HARD_CAP_PERCENT)
+    )
     ProposalService(
         engine,
         carts,

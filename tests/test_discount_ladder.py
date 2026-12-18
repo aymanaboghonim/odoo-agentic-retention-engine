@@ -15,7 +15,7 @@ import pytest
 from engine.fixed_rule import with_coupon_line
 from engine.gate_ledger import InMemoryGateLedger
 from engine.policy import (
-    HARD_CAP_PERCENT,
+    DEFAULT_HARD_CAP_PERCENT,
     Gate,
     GateConfig,
     GateConfigError,
@@ -74,7 +74,7 @@ def test_ladder_setting_is_required_and_validated() -> None:
     # A tightened hard cap also limits the ladder.
     with pytest.raises(GateConfigError, match="hard cap"):
         GateConfig.from_env({**ENV, "GATE_HARD_CAP_PERCENT": "11"})
-    assert parse_ladder("{}", HARD_CAP_PERCENT) == ()  # no offers
+    assert parse_ladder("{}", DEFAULT_HARD_CAP_PERCENT) == ()  # no offers
     assert CONFIG.offer_ladder == (
         LadderStep(Decimal(100), Decimal(5)),
         LadderStep(Decimal(250), Decimal(10)),

@@ -207,6 +207,9 @@ services:
       # #227: required to execute ERP runs; 10-20 means 10:00 to 19:59 on the customer's clock.
       CONTACT_ALLOWED_HOURS: ${CONTACT_ALLOWED_HOURS:-}
       CAMPAIGN_COOLDOWN_DAYS: ${CAMPAIGN_COOLDOWN_DAYS:-}
+      # ADR-0040 (#241): business settings; the defaults are 10 and 15.
+      GATE_AUTO_MAX_PERCENT: ${GATE_AUTO_MAX_PERCENT:-}
+      GATE_HARD_CAP_PERCENT: ${GATE_HARD_CAP_PERCENT:-}
       GATE_OFFER_LADDER: ${GATE_OFFER_LADDER:-}  # #177, ADR-0035; required, e.g. {"100":"5","250":"10","500":"15"}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ODOO_URL: http://odoo:8069
