@@ -55,6 +55,7 @@ from engine.proposal_provider import SYSTEM, OpenAIClient, ProviderResult
 from engine.retrieval import SearchResult
 from engine.runs import RunState
 from engine.runtime_state import EngineHalted, RuntimeGuard, RuntimeSnapshot, RuntimeState
+from engine.stale_runs import close_changed_cart_runs
 from engine.synthetic_scan import ErpCartScanner
 from scripts import erp_minimal_fixtures
 
@@ -893,6 +894,66 @@ def test_erp_scanner_filters_and_suppresses_duplicates(db: sa.Engine, customers:
     assert row.trigger_type == "erp" and row.retention_expires_at > NOW + timedelta(days=29)
     with pytest.raises(ValueError, match="COOLDOWN"):
         erp_scanner(db, [], cooldown=0)
+
+
+def test_scan_counts_a_cart_that_already_had_a_run(db: sa.Engine, customers: list[int]) -> None:
+    """PR-5 (#231): every scanned cart is created or skipped, with its reason."""
+    customer = new_customer(customers)
+    PrivacyRepository(db, PRIVACY).set_consent(customer, "email", "opted_in", source="test")
+    scanner = erp_scanner(db, [make_cart(customer, 21)])
+    assert scanner.scan_page(now=NOW).created == 1
+    with db.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE runs SET state='cancelled', created_at=:old WHERE customer_id=:c"),
+            {"c": str(customer), "old": NOW - timedelta(days=30)},
+        )
+    again = scanner.scan_page(now=NOW)
+    assert (again.scanned, again.created) == (1, 0)
+    assert {k: v for k, v in again.skipped.items() if v} == {"already_run": 1}
+    assert again.scanned == again.created + sum(again.skipped.values())
+
+
+def test_waiting_run_with_a_changed_cart_is_closed(db: sa.Engine, customers: list[int]) -> None:
+    """AS-8 (#231): the worker ends a waiting run whose cart changed, and only that run."""
+    changed, same, gone, failing = (erp_run(db, customers) for _ in range(4))
+    for ctx in (changed, same, gone, failing):
+        ctx.propose()
+        assert RunRepository(db).get_run(ctx.run_id).state is RunState.EVALUATING_POLICY
+    changed.reader.cart = replace(changed.reader.cart, amount_total=Decimal("120"))
+    gone.reader.cart = replace(gone.reader.cart, order_id=-1)
+    waiting, _ = RunRepository(db).create_run(
+        trigger_type="erp",
+        trigger_ref=f"{gone.customer}:{gone.order}",
+        idempotency_key=f"q12-test:{uuid.uuid4()}",
+        customer_id=str(gone.customer),
+    )
+
+    class Carts:
+        def get_abandoned_cart(self, order_id: int, *, now: datetime) -> AbandonedCart | None:
+            if order_id == failing.order:
+                raise OdooConfigError("odoo is down")
+            for ctx in (changed, same, gone):
+                if order_id == ctx.order:
+                    return ctx.reader.get_abandoned_cart(order_id, now=now)
+            raise OdooConfigError("not this test's cart")  # other tests' runs stay as they are
+
+    ours = {changed.run_id, same.run_id, gone.run_id, failing.run_id, waiting.id}
+    with db.begin() as conn:  # oldest first, so this test's runs are in the first page
+        conn.execute(
+            sa.text("UPDATE runs SET updated_at = :old WHERE id = ANY(:ids)"),
+            {"old": NOW - timedelta(days=400), "ids": list(ours)},
+        )
+    close_changed_cart_runs(db, Carts(), now=NOW, limit=1000)
+    repo = RunRepository(db)
+    assert repo.get_run(changed.run_id).state is RunState.REJECTED
+    assert repo.get_events(changed.run_id)[-1].detail == {"reason": "cart_changed_before_execution"}
+    assert repo.get_run(gone.run_id).state is RunState.REJECTED
+    assert repo.get_run(waiting.id).state is RunState.CANCELLED
+    assert repo.get_events(waiting.id)[-1].detail == {"reason": "cart_no_longer_abandoned"}
+    assert repo.get_run(same.run_id).state is RunState.EVALUATING_POLICY
+    assert repo.get_run(failing.run_id).state is RunState.EVALUATING_POLICY  # no evidence
+    same.service().execute_erp(same.run_id)  # an unchanged run can still be executed
+    assert len(same.recipients.sent) == 1
 
 
 @pytest.mark.parametrize(

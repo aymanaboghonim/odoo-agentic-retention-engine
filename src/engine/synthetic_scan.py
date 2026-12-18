@@ -92,6 +92,7 @@ SKIP_REASONS = (
     "erased",
     "no_consent",
     "active_run",
+    "already_run",
     "cooldown",
 )
 
@@ -108,7 +109,8 @@ class ErpCartScanner:
 
     Every cart is filtered fail-closed before a run exists: no email, Odoo blacklist (or
     unknown blacklist state), not yet past the website abandoned delay, erasure tombstone,
-    no explicit opt-in, an active run, or a run inside the cooldown. Only counts are reported.
+    no explicit opt-in, an active run, or a run inside the cooldown. A cart that already had a
+    run is counted as `already_run`, so scanned = created + skipped (#231). Only counts are reported.
     """
 
     def __init__(
@@ -180,7 +182,10 @@ class ErpCartScanner:
                     customer_id=str(cart.partner_id),
                     retention_days=self._privacy.retention_days,
                 )
-                created += int(inserted)
+                if inserted:
+                    created += 1
+                else:
+                    skipped["already_run"] += 1  # #231: this cart had a run before
             next_id = previous if len(carts) == self._page_size else 0
             conn.execute(
                 sa.text("UPDATE synthetic_scan_cursors SET after_id=:after_id WHERE id=:id"),
