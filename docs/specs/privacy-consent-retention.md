@@ -46,6 +46,7 @@ Non-goals: legal jurisdiction selection for commercial launch, OIDC/Cognito oper
 | PR-5 | Generalized `erp` scanner suppresses customers already in an active run or within `CAMPAIGN_COOLDOWN_DAYS`, and skips missing-email or recent carts. A cart that already had a run counts as `already_run`, so scanned = created + skipped (#231). | `test_scan_counts_a_cart_that_already_had_a_run`, `test_erp_scanner_filters_and_suppresses_duplicates` |
 | PR-6 | Positive-discount ERP readiness preflight fails closed when `website_sale_loyalty` is not `installed` (`F-042`). | `test_loyalty_module_readiness_preflight` |
 | PR-7 | `scripts/erp_minimal_fixtures.py` exercises all 6 minimal deterministic edge-case scenarios via Odoo API only (zero SQL writes) and preserves run governance (`--preflight-only`). | `test_minimal_fixtures_cover_six_scenarios_via_api_only` |
+| PR-8 | A cart gets another `erp` run only when every earlier run of it is finished and none of them sent, or may have sent, a coupon or a message (only `not_sent` counts as nothing sent), and only up to `CART_MAX_RUNS` runs. No cart ever gets a second coupon or message. The cooldown and the active-run check still apply (#232). | `test_cart_gets_a_new_run_only_when_nothing_went_out` |
 
 ## Behavior
 
@@ -71,6 +72,7 @@ Settings. All ERP settings have no default and fail closed when missing:
 | `PRIVACY_RETENTION_DAYS` | integer `>= 1`; sets `runs.retention_expires_at` |
 | `PRIVACY_TOMBSTONE_PEPPER` | HMAC-SHA256 pepper, at least 32 characters; a secret |
 | `CAMPAIGN_COOLDOWN_DAYS` | integer `>= 1`; any run for the customer inside it suppresses a new run, and another message inside it stops a send (CR-3) |
+| `CART_MAX_RUNS` | integer 1 to 100; how many runs one cart may get when earlier runs sent nothing (PR-8) |
 | `CONTACT_ALLOWED_HOURS` | for example `10-20`; the hours on the customer's clock when a message may go out ([contact rules](contact-rules.md)) |
 | `ERP_SCAN_CHANNEL` | consent channel the scan requires: `email` or `telegram` |
 | `EXECUTION_ALLOWLIST_DOMAINS`, `EXECUTION_ALLOWLIST_EMAILS`, `TELEGRAM_ALLOWLIST_CHAT_IDS` | comma lists; exact match only, no wildcards or subdomains; empty blocks everything |

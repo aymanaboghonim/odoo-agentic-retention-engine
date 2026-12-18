@@ -506,7 +506,9 @@ def test_system_and_user_content_are_separate_messages() -> None:
 # --- PR-1 .. PR-7 -------------------------------------------------------------------
 
 
-def erp_scanner(db: sa.Engine, carts: list[AbandonedCart], cooldown: int = 7) -> ErpCartScanner:
+def erp_scanner(
+    db: sa.Engine, carts: list[AbandonedCart], cooldown: int = 7, max_runs: int = 3
+) -> ErpCartScanner:
     class FakeReader:
         def scan_erp_carts(self, *, after_id: int, limit: int) -> list[AbandonedCart]:
             ordered = sorted(carts, key=lambda cart: cart.order_id)
@@ -520,6 +522,7 @@ def erp_scanner(db: sa.Engine, carts: list[AbandonedCart], cooldown: int = 7) ->
         page_size=50,
         channel="email",
         cooldown_days=cooldown,
+        max_runs_per_cart=max_runs,
     )
 
 
@@ -896,21 +899,75 @@ def test_erp_scanner_filters_and_suppresses_duplicates(db: sa.Engine, customers:
         erp_scanner(db, [], cooldown=0)
 
 
+def finish_old(db: sa.Engine, customer: int, status: str | None = None) -> None:
+    """End every run of a customer outside the cooldown; `status` adds a message effect."""
+    with db.begin() as conn:
+        ids = list(
+            conn.execute(
+                sa.text(
+                    "UPDATE runs SET state='failed', created_at=:old "
+                    "WHERE customer_id=:c AND state <> 'failed' RETURNING id"
+                ),
+                {"c": str(customer), "old": NOW - timedelta(days=30)},
+            ).scalars()
+        )
+        for run_id in ids if status else []:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO execution_claims (run_id, claim_id, binding_hash, created_at) "
+                    "VALUES (:r, :c, 'h', now())"
+                ),
+                {"r": run_id, "c": uuid.uuid4()},
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO execution_effects "
+                    "(run_id, effect, status, attempts, max_attempts, updated_at) "
+                    "VALUES (:r, 'message', :s, 1, 1, now())"
+                ),
+                {"r": run_id, "s": status},
+            )
+
+
 def test_scan_counts_a_cart_that_already_had_a_run(db: sa.Engine, customers: list[int]) -> None:
     """PR-5 (#231): every scanned cart is created or skipped, with its reason."""
     customer = new_customer(customers)
     PrivacyRepository(db, PRIVACY).set_consent(customer, "email", "opted_in", source="test")
-    scanner = erp_scanner(db, [make_cart(customer, 21)])
+    scanner = erp_scanner(db, [make_cart(customer, 21)], max_runs=1)
     assert scanner.scan_page(now=NOW).created == 1
-    with db.begin() as conn:
-        conn.execute(
-            sa.text("UPDATE runs SET state='cancelled', created_at=:old WHERE customer_id=:c"),
-            {"c": str(customer), "old": NOW - timedelta(days=30)},
-        )
+    finish_old(db, customer)
     again = scanner.scan_page(now=NOW)
     assert (again.scanned, again.created) == (1, 0)
     assert {k: v for k, v in again.skipped.items() if v} == {"already_run": 1}
     assert again.scanned == again.created + sum(again.skipped.values())
+
+
+@pytest.mark.parametrize("sent", ["confirmed", "unknown", "started"])
+def test_cart_gets_a_new_run_only_when_nothing_went_out(
+    db: sa.Engine, customers: list[int], sent: str
+) -> None:
+    """PR-8 (#232): a retry only after runs that sent nothing; never a second message."""
+    customer = new_customer(customers)
+    PrivacyRepository(db, PRIVACY).set_consent(customer, "email", "opted_in", source="test")
+    scanner = erp_scanner(db, [make_cart(customer, 31)], max_runs=3)
+    assert scanner.scan_page(now=NOW).created == 1
+    finish_old(db, customer, "not_sent")  # the first run sent nothing
+    assert scanner.scan_page(now=NOW).created == 1  # so the cart gets a second run
+    finish_old(db, customer, sent)  # the second one sent, or may have sent, a message
+    blocked = scanner.scan_page(now=NOW)
+    assert blocked.created == 0 and blocked.skipped["already_run"] == 1
+    assert run_count(db, customer) == 2
+    # CART_MAX_RUNS bounds the retries of a cart that never gets anything out.
+    other = new_customer(customers)
+    PrivacyRepository(db, PRIVACY).set_consent(other, "email", "opted_in", source="test")
+    limited = erp_scanner(db, [make_cart(other, 32)], max_runs=2)
+    for _ in range(2):
+        assert limited.scan_page(now=NOW).created == 1
+        finish_old(db, other)
+    assert limited.scan_page(now=NOW).skipped["already_run"] == 1
+    assert run_count(db, other) == 2
+    with pytest.raises(ValueError, match="CART_MAX_RUNS"):
+        erp_scanner(db, [], max_runs=0)
 
 
 def test_waiting_run_with_a_changed_cart_is_closed(db: sa.Engine, customers: list[int]) -> None:

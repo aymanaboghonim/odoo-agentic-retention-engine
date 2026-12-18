@@ -7,7 +7,7 @@ from typing import Protocol
 import sqlalchemy as sa
 from sqlalchemy import Connection, Engine
 
-from engine.db import RunRepository
+from engine.db import RunRepository, execution_effects, runs
 from engine.odoo import AbandonedCart
 from engine.privacy import (
     CONSENT_CHANNELS,
@@ -17,6 +17,7 @@ from engine.privacy import (
     has_opt_in,
     is_erased,
 )
+from engine.runs import TERMINAL_STATES
 
 
 class SyntheticCartReader(Protocol):
@@ -109,8 +110,10 @@ class ErpCartScanner:
 
     Every cart is filtered fail-closed before a run exists: no email, Odoo blacklist (or
     unknown blacklist state), not yet past the website abandoned delay, erasure tombstone,
-    no explicit opt-in, an active run, or a run inside the cooldown. A cart that already had a
-    run is counted as `already_run`, so scanned = created + skipped (#231). Only counts are reported.
+    no explicit opt-in, an active run, or a run inside the cooldown. A cart gets another run only
+    when no earlier run of it sent, or may have sent, anything, up to `max_runs_per_cart` (PR-8,
+    #232); otherwise it counts as `already_run`, so scanned = created + skipped (#231). Only
+    counts are reported.
     """
 
     def __init__(
@@ -123,6 +126,7 @@ class ErpCartScanner:
         page_size: int,
         channel: ConsentChannel,
         cooldown_days: int,
+        max_runs_per_cart: int,
     ) -> None:
         if not instance_id or len(instance_id) > 96 or not 1 <= page_size <= 1000:
             raise ValueError("ERP scan instance and page size must be valid")
@@ -142,6 +146,9 @@ class ErpCartScanner:
         self._page_size = page_size
         self._channel: ConsentChannel = channel
         self._cooldown_days = cooldown_days
+        if isinstance(max_runs_per_cart, bool) or not 1 <= max_runs_per_cart <= 100:
+            raise ValueError("CART_MAX_RUNS must be an integer from 1 to 100")
+        self._max_runs = max_runs_per_cart
 
     def scan_page(self, *, now: datetime) -> ErpScanResult:
         if now.tzinfo is None or now.utcoffset() is None:
@@ -173,11 +180,17 @@ class ErpCartScanner:
                 if reason is not None:
                     skipped[reason] += 1
                     continue
+                attempt = self._next_attempt(conn, cart)
+                if attempt is None:
+                    skipped["already_run"] += 1
+                    continue
+                key = f"erp-scan:{self._instance_id}:{cart.order_id}"
                 _, inserted = repo.create_run_in_transaction(
                     conn,
                     trigger_type="erp",
                     trigger_ref=f"{cart.partner_id}:{cart.order_id}",
-                    idempotency_key=f"erp-scan:{self._instance_id}:{cart.order_id}",
+                    # The first key has no attempt part, so runs from before #232 still count.
+                    idempotency_key=key if attempt == 1 else f"{key}:{attempt}",
                     actor="erp-scan",
                     customer_id=str(cart.partner_id),
                     retention_days=self._privacy.retention_days,
@@ -185,13 +198,41 @@ class ErpCartScanner:
                 if inserted:
                     created += 1
                 else:
-                    skipped["already_run"] += 1  # #231: this cart had a run before
+                    skipped["already_run"] += 1  # #231: another scan created it first
             next_id = previous if len(carts) == self._page_size else 0
             conn.execute(
                 sa.text("UPDATE synthetic_scan_cursors SET after_id=:after_id WHERE id=:id"),
                 {"id": self._cursor_id, "after_id": next_id},
             )
         return ErpScanResult(len(carts), created, skipped)
+
+    def _next_attempt(self, conn: Connection, cart: AbandonedCart) -> int | None:
+        """PR-8: the attempt number for a new run of this cart, or None when none is allowed.
+
+        Any execution effect that is not `not_sent` (a coupon or a message that went out, or may
+        have) ends the cart for good: no second coupon or message for one cart.
+        """
+        owned = sa.and_(
+            runs.c.trigger_type == "erp", runs.c.trigger_ref == f"{cart.partner_id}:{cart.order_id}"
+        )
+        earlier = conn.execute(sa.select(runs.c.id, runs.c.state).where(owned)).all()
+        if any(state not in {s.value for s in TERMINAL_STATES} for _, state in earlier):
+            return None
+        if len(earlier) >= self._max_runs:
+            return None
+        if (
+            earlier
+            and conn.execute(
+                sa.select(execution_effects.c.run_id)
+                .where(
+                    execution_effects.c.run_id.in_([run_id for run_id, _ in earlier]),
+                    execution_effects.c.status != "not_sent",
+                )
+                .limit(1)
+            ).first()
+        ):
+            return None
+        return len(earlier) + 1
 
     def _skip_reason(self, conn: Connection, cart: AbandonedCart, now: datetime) -> str | None:
         if not cart.partner_email.strip():
