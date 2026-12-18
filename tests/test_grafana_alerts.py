@@ -47,6 +47,8 @@ def test_alert_rules_are_quiet_while_stopped() -> None:
     assert "aorte_process_up_ratio" in missing and "aorte-approval-api" in missing
     assert 'node_load1{service_name="aorte-alloy"' in missing
     assert ") unless on() count(aorte_worker_last_scan_age_seconds" in missing
+    # OBS-26: the worker exports 0 for every other state, so only a state at 1 may fire.
+    assert "== 1)" in found["runtime_not_active"]["expr"]
     # Every rule is scoped to the AWS environment, so local and eval runs never alert.
     for key, rule in found.items():
         assert 'deployment_environment_name=\\"aws-mvp\\"' in rule["expr"] or (

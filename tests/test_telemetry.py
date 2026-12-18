@@ -11,6 +11,7 @@ import logging
 import os
 import random
 import re
+import threading
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -807,20 +808,56 @@ def test_worker_heartbeat_tracks_completed_scan_pages() -> None:
     assert heartbeat.age_seconds() == 25
 
 
+def _states(capture: Capture) -> dict[str, float]:
+    points = capture.metrics().get("aorte.runtime.state", [])
+    return {str(labels["aorte.runtime_state"]): value for labels, value in points}
+
+
 def test_health_gauges_report_liveness_and_runtime_state(capture: Capture) -> None:
     clock = _Clock()
     heartbeat = Heartbeat(clock)
     clock.now += 90
-    register_health_gauges(heartbeat, RuntimeGuard(_Guard(RuntimeState.FALLBACK)))
-    found = capture.metrics()
-    assert found["aorte.worker.last_scan_age"] == [({}, 90.0)]
-    assert found["aorte.runtime.state"] == [({"aorte.runtime_state": "fallback_fixed_rule"}, 1.0)]
+    guard = RuntimeGuard(_Guard(RuntimeState.FALLBACK))
+    register_health_gauges(heartbeat, guard, threading.Event())
+    assert capture.metrics()["aorte.worker.last_scan_age"] == [({}, 90.0)]
+    assert _states(capture) == {"active": 0, "fallback_fixed_rule": 1, "halted": 0}
 
 
 def test_unreadable_runtime_state_reports_halted(capture: Capture) -> None:
     """KS-6: an unreadable state is reported as halted, so the alert sees it."""
-    register_health_gauges(Heartbeat(), RuntimeGuard(_Guard(ConnectionError("db down"))))
-    assert capture.metrics()["aorte.runtime.state"] == [({"aorte.runtime_state": "halted"}, 1.0)]
+    guard = RuntimeGuard(_Guard(ConnectionError("db down")))
+    register_health_gauges(Heartbeat(), guard, threading.Event())
+    assert _states(capture) == {"active": 0, "fallback_fixed_rule": 0, "halted": 1}
+
+
+def test_normal_stop_does_not_report_halted(capture: Capture) -> None:
+    """OBS-26 (#233): the database stops first; the worker's last sample is the state it read."""
+    source, stop = _Guard(RuntimeState.ACTIVE), threading.Event()
+    register_health_gauges(Heartbeat(), RuntimeGuard(source), stop)
+    active = {"active": 1, "fallback_fixed_rule": 0, "halted": 0}
+    assert _states(capture) == active
+    source.value = ConnectionError("engine-db stopped")
+    assert _states(capture)["halted"] == 1  # still running: unreadable is halted (KS-6)
+    stop.set()
+    assert _states(capture) == active  # the last export also clears that halted sample
+
+
+def test_stop_keeps_reporting_a_real_halt(capture: Capture) -> None:
+    """OBS-26: a stop never hides a state that an operator or the breaker set."""
+    source, stop = _Guard(RuntimeState.HALTED), threading.Event()
+    register_health_gauges(Heartbeat(), RuntimeGuard(source), stop)
+    assert _states(capture)["halted"] == 1
+    source.value = ConnectionError("engine-db stopped")
+    stop.set()
+    assert _states(capture) == {"active": 0, "fallback_fixed_rule": 0, "halted": 1}
+
+
+def test_stop_without_any_read_state_reports_none(capture: Capture) -> None:
+    """OBS-26: a worker stopped before its first read claims no state."""
+    stop = threading.Event()
+    stop.set()
+    register_health_gauges(Heartbeat(), RuntimeGuard(_Guard(ConnectionError("down"))), stop)
+    assert _states(capture) == {}
 
 
 class _PingRepo:
