@@ -74,3 +74,14 @@ $DC run --rm --no-deps -e EXECUTION_ERP_MODE=YES proposal python -m engine.erp_c
 ```
 
 The scan logs only skip counts. `propose` and `show` print the tokenized message, the recipient domain, and `destination_hash`, never the address. `execute` re-checks consent, the blacklist, the tombstone, and the allowlist, then rehydrates the message from the live cart and sends it. `--mode model` calls the LLM and needs `PROPOSAL_ERP_MODE=YES` plus an aggregate review budget (`PROPOSAL_REVIEW_ID`, `PROPOSAL_REVIEW_BUDGET_USD`).
+
+### One worker-owned pass
+
+The `worker` container stays `off` locally: it has no internet access and no embedding model. Run one pass in the `proposal` container instead ([spec](../specs/worker-execution.md)). It proposes, and with `execute` it also sends every run that the gate allows:
+
+```bash
+$DC run --rm --no-deps -e SCAN_MODE=erp -e PROPOSAL_ERP_MODE=YES -e WORKER_RUNS=propose \
+  proposal python -m engine.full_stack_worker --once
+```
+
+Model calls cost money. The `FULL_STACK_PROPOSAL_*` token limits and the `WORKER_*` limits must be set.

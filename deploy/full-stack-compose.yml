@@ -97,6 +97,9 @@ services:
       ODOO_URL: http://odoo:8069
       ODOO_DB_NAME: odoo
       ODOO_API_KEY: ${FULL_STACK_ODOO_API_KEY:-}
+      # #220: stays off here: this container has no internet access and no embedding model. To
+      # try worker-owned runs, start one pass in the `proposal` container (runbook).
+      WORKER_RUNS: "off"
       BREAKER_ENABLED: ${BREAKER_ENABLED:-YES}
       BREAKER_WINDOW_MINUTES: ${BREAKER_WINDOW_MINUTES:-15}
       BREAKER_MIN_SAMPLE: ${BREAKER_MIN_SAMPLE:-20}
@@ -236,6 +239,20 @@ services:
       TELEGRAM_ALLOWLIST_CHAT_IDS: ${TELEGRAM_ALLOWLIST_CHAT_IDS:-}
       ERP_TELEGRAM_CHAT_ID: ${ERP_TELEGRAM_CHAT_ID:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      # #220, ADR-0041: for `engine.full_stack_worker --once` in this container; default off.
+      SCAN_MODE: ${SCAN_MODE:-}
+      ERP_SCAN_CHANNEL: ${ERP_SCAN_CHANNEL:-}
+      CART_MAX_RUNS: ${CART_MAX_RUNS:-}
+      BREAKER_ENABLED: ${BREAKER_ENABLED:-YES}
+      BREAKER_WINDOW_MINUTES: ${BREAKER_WINDOW_MINUTES:-15}
+      BREAKER_MIN_SAMPLE: ${BREAKER_MIN_SAMPLE:-20}
+      BREAKER_MAX_FAILURE_RATE_PERCENT: ${BREAKER_MAX_FAILURE_RATE_PERCENT:-10}
+      BREAKER_MAX_P95_SECONDS: ${BREAKER_MAX_P95_SECONDS:-15}
+      WORKER_RUNS: ${WORKER_RUNS:-off}
+      WORKER_MAX_PROPOSALS: ${WORKER_MAX_PROPOSALS:-}
+      WORKER_MAX_SENDS: ${WORKER_MAX_SENDS:-}
+      WORKER_DAILY_MODEL_BUDGET_USD: ${WORKER_DAILY_MODEL_BUDGET_USD:-}
+      WORKER_INTERRUPTED_MINUTES: ${WORKER_INTERRUPTED_MINUTES:-}
       HF_HOME: /model-cache
       HF_HUB_OFFLINE: "1"
     volumes:

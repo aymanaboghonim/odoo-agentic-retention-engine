@@ -82,6 +82,10 @@ class ContactCooldown(ExecutionError):
     """Another message went to this customer, or may have, inside the cooldown."""
 
 
+class CustomerBusy(ExecutionError):
+    """WE-3: another execution of the same customer is running; this run is not changed."""
+
+
 class ReadinessRejected(ExecutionError):
     """An ERP readiness preflight (for example F-042 loyalty module) failed."""
 
@@ -366,7 +370,11 @@ class ExecutionService:
         run = self._runs.get_run(run_id)
         if run.trigger_type != "erp":
             raise ExecutionError("only an ERP run can be executed in this path")
-        return self._execute(run_id, test_destination=None)
+        # WE-3: two runs of one customer must not both pass the cooldown check.
+        with self._runs.customer_lock(run.customer_id or run.trigger_ref) as locked:
+            if not locked:
+                raise CustomerBusy("another execution of this customer is running")
+            return self._execute(run_id, test_destination=None)
 
     def preview_erp_recipient(self, run_id: uuid.UUID) -> RecipientDestination:
         """Run every ERP privacy check without any state change, for operator confirmation."""

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import sqlalchemy as sa
 from alembic import command
@@ -276,6 +278,14 @@ def _to_run(row: Any) -> Run:
         failure_reason=row.failure_reason,
         customer_id=getattr(row, "customer_id", None),
     )
+
+
+class RunKey(NamedTuple):
+    """Queue position (creation time, then ID) and the `customer:cart` reference of a run."""
+
+    created_at: datetime
+    run_id: uuid.UUID
+    trigger_ref: str
 
 
 class RunRepository:
@@ -1044,6 +1054,156 @@ class RunRepository:
                 )
                 cancelled += 1
         return cancelled
+
+    @contextmanager
+    def customer_lock(self, customer: str) -> Iterator[bool]:
+        """WE-3: one execution per customer across processes; yields False when it is taken.
+
+        PostgreSQL frees the lock when the connection ends, so a crash never leaves it behind.
+        """
+        key = {"key": f"erp-execute:{customer}"}
+        with self._engine.connect() as raw:
+            conn = raw.execution_options(isolation_level="AUTOCOMMIT")
+            locked = bool(
+                conn.execute(
+                    sa.text("SELECT pg_try_advisory_lock(hashtextextended(:key, 0))"), key
+                ).scalar_one()
+            )
+            try:
+                yield locked
+            finally:
+                if locked:
+                    try:
+                        conn.execute(
+                            sa.text("SELECT pg_advisory_unlock(hashtextextended(:key, 0))"), key
+                        )
+                    except sa.exc.SQLAlchemyError:
+                        conn.invalidate()  # closing the connection frees the lock
+
+    def runs_to_execute(self, *, channel: str, limit: int = 1000) -> list[RunKey]:
+        """WE-4: ERP runs that may be sent now, oldest first; `execute_erp` checks them again."""
+        needs = agent_proposals.c.gate_result["outcome"].as_string()
+        query = (
+            sa.select(runs.c.created_at, runs.c.id, runs.c.trigger_ref)
+            .join(agent_proposals, agent_proposals.c.run_id == runs.c.id)
+            .outerjoin(approval_requests, approval_requests.c.run_id == runs.c.id)
+            .where(
+                runs.c.trigger_type == "erp",
+                runs.c.state == RunState.EVALUATING_POLICY.value,
+                agent_proposals.c.proposal["action"].as_string() == "draft_message",
+                agent_proposals.c.proposal["execution_channel"].as_string() == channel,
+                sa.or_(
+                    needs == Outcome.AUTO_APPROVE.value,
+                    sa.and_(
+                        needs == Outcome.NEEDS_APPROVAL.value,
+                        approval_requests.c.decision == "approve",
+                    ),
+                ),
+            )
+        )
+        return self._run_keys(query, limit)
+
+    def runs_to_propose(self, *, limit: int = 1000) -> list[RunKey]:
+        """ERP runs without a proposal, oldest first."""
+        query = sa.select(runs.c.created_at, runs.c.id, runs.c.trigger_ref).where(
+            runs.c.trigger_type == "erp", runs.c.state == RunState.RECEIVED.value
+        )
+        return self._run_keys(query, limit)
+
+    def _run_keys(self, query: Any, limit: int) -> list[RunKey]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(query.order_by(runs.c.created_at, runs.c.id).limit(limit)).all()
+        return [RunKey(row.created_at, row.id, row.trigger_ref) for row in rows]
+
+    def close_interrupted(self, *, before: datetime, actor: str, limit: int = 100) -> int:
+        """WE-10: end ERP runs that a stopped process left between two steps; nothing is resent.
+
+        A run with an effect that is `started` or `unknown` belongs to reconciliation (REC-*).
+        A confirmed message means that only the last bookkeeping step is missing.
+        """
+        effect = execution_effects.alias("effect")
+
+        def has(*conditions: Any) -> Any:
+            return sa.select(effect.c.run_id).where(effect.c.run_id == runs.c.id, *conditions)
+
+        between = (
+            RunState.VALIDATING_INPUT,
+            RunState.LOADING_CONTEXT,
+            RunState.GENERATING_PROPOSAL,
+            RunState.READY_TO_EXECUTE,
+            RunState.EXECUTING,
+        )
+        # A stored proposal whose outcome was never routed: rejected, refused, or no approval row.
+        unrouted = sa.and_(
+            runs.c.state == RunState.EVALUATING_POLICY.value,
+            sa.or_(
+                agent_proposals.c.proposal["action"].as_string() != "draft_message",
+                agent_proposals.c.gate_result["outcome"].as_string() == Outcome.REJECT.value,
+                sa.and_(
+                    agent_proposals.c.gate_result["outcome"].as_string()
+                    == Outcome.NEEDS_APPROVAL.value,
+                    approval_requests.c.run_id.is_(None),
+                ),
+            ),
+        )
+        now = datetime.now(UTC)
+        closed = 0
+        with self._engine.begin() as conn:
+            rows = conn.execute(
+                sa.select(
+                    runs.c.id,
+                    runs.c.state,
+                    has(effect.c.effect == "message", effect.c.status == "confirmed")
+                    .exists()
+                    .label("sent"),
+                    has(effect.c.effect == "coupon", effect.c.status == "confirmed")
+                    .exists()
+                    .label("coupon"),
+                )
+                .outerjoin(agent_proposals, agent_proposals.c.run_id == runs.c.id)
+                .outerjoin(approval_requests, approval_requests.c.run_id == runs.c.id)
+                .where(
+                    runs.c.trigger_type == "erp",
+                    runs.c.updated_at < before,
+                    sa.or_(runs.c.state.in_([state.value for state in between]), unrouted),
+                    ~has(
+                        sa.or_(
+                            effect.c.status.in_(["started", "unknown"]),
+                            effect.c.updated_at >= before,
+                        )
+                    ).exists(),
+                )
+                .order_by(runs.c.updated_at, runs.c.id)
+                .limit(limit)
+                .with_for_update(of=runs, skip_locked=True)
+            ).all()
+            for row in rows:
+                if row.sent:
+                    new, reason = RunState.COMPLETED, "message_confirmed"
+                    if row.coupon:
+                        reason = "coupon_and_message_confirmed"
+                    values = {"outcome": reason}
+                else:
+                    new, reason = RunState.FAILED, "interrupted"
+                    values = {"failure_reason": reason}
+                validate_transition(RunState(row.state), new)
+                conn.execute(
+                    runs.update()
+                    .where(runs.c.id == row.id)
+                    .values(state=new.value, updated_at=now, **values)
+                )
+                conn.execute(
+                    run_events.insert().values(
+                        run_id=row.id,
+                        from_state=row.state,
+                        to_state=new.value,
+                        actor=actor,
+                        detail={"reason": reason, "recovered": True},
+                        at=now,
+                    )
+                )
+                closed += 1
+        return closed
 
     def messaged_since(self, customer_id: str, *, since: datetime, except_run: uuid.UUID) -> bool:
         """Did another run of this customer send, or perhaps send, a message since then? (#227)

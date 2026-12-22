@@ -12,7 +12,7 @@ Rules:
         on the model, Odoo, or the database.
   BND-3 The LLM provider adapter (`proposal_provider`) imports no engine module, so the
         model layer cannot reach Odoo, channels, or the database.
-  BND-4 Only `execution`, `worker`, and `erp_cli` import `channels` directly.
+  BND-4 Only `execution`, `worker`, `worker_runs`, and `erp_cli` import `channels` directly.
   BND-5 Telemetry (#126, OBS-10) imports no engine module, and the safety gate and the LLM
         adapter never import telemetry, so neither money rules nor the model layer depend
         on what is exported.
@@ -88,7 +88,7 @@ RULES = (
         "telemetry must stay a leaf module (OBS-10)",
     ),
 )
-CHANNEL_IMPORTERS = frozenset({"execution", "worker", "erp_cli"})
+CHANNEL_IMPORTERS = frozenset({"execution", "worker", "worker_runs", "erp_cli"})
 
 
 def engine_imports(path: Path, modules: set[str]) -> set[str]:

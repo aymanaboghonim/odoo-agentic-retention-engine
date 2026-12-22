@@ -16,11 +16,11 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal, cast
+from typing import Literal, cast
 
 import sqlalchemy as sa
 
@@ -28,6 +28,7 @@ from engine import telemetry
 from engine.channels import MailpitEmailAdapter, TelegramBotClient
 from engine.contact_rules import ContactRules
 from engine.db import RunRepository, create_engine
+from engine.erp_services import LazyProvider, LazyRetriever, NoSyntheticDispatch
 from engine.execution import (
     AllowlistedDispatcher,
     ErpExecution,
@@ -127,7 +128,7 @@ class _Live:
             self.reader,
             self.gate(),
             OdooCouponCreator(JsonTwoClient(self.odoo)),
-            _NoSyntheticDispatch(),
+            NoSyntheticDispatch(),
             settings,
             actor=OPERATOR_ACTOR,
             runtime=self.runtime,
@@ -140,11 +141,6 @@ class _Live:
                 telegram_chat_id=self.env.get("ERP_TELEGRAM_CHAT_ID", ""),
             ),
         )
-
-
-class _NoSyntheticDispatch:
-    def send(self, *args: object, **kwargs: object) -> str:
-        raise ExecutionError("the synthetic dispatcher is not used for ERP runs")
 
 
 def _erp_run(live: _Live, run_id: uuid.UUID) -> tuple[int, int]:
@@ -251,38 +247,6 @@ def _fixed_proposal(
         )
 
 
-class _LazyProvider:
-    """Builds the model client only when a call is made, so fallback needs no API key."""
-
-    def __init__(self, factory: Callable[[], Any]) -> None:
-        self._factory = factory
-        self._client: Any = None
-
-    def _get(self) -> Any:
-        if self._client is None:
-            self._client = self._factory()
-        return self._client
-
-    def count_tokens(self, payload: Mapping[str, object]) -> int:
-        return int(self._get().count_tokens(payload))
-
-    def generate(self, payload: Mapping[str, object], output_limit: int) -> Any:
-        return self._get().generate(payload, output_limit)
-
-
-class _LazyRetriever:
-    """Loads the embedding model only when retrieval runs (never in fallback)."""
-
-    def __init__(self, factory: Callable[[], Any]) -> None:
-        self._factory = factory
-        self._retriever: Any = None
-
-    def search(self, query: str, language: str) -> Any:
-        if self._retriever is None:
-            self._retriever = self._factory()
-        return self._retriever.search(query, language)
-
-
 def propose(live: _Live, args: argparse.Namespace) -> None:
     live.runtime.require_not_halted()  # KS-3: nothing is proposed while halted
     customer, order = _erp_run(live, args.run_id)
@@ -307,8 +271,8 @@ def propose(live: _Live, args: argparse.Namespace) -> None:
             ProposalService(
                 live.engine,
                 live.reader,
-                _LazyRetriever(lambda: PostgresRetriever(live.engine, LocalE5Embedder())),
-                _LazyProvider(lambda: OpenAIClient(api_key)),
+                LazyRetriever(lambda: PostgresRetriever(live.engine, LocalE5Embedder())),
+                LazyProvider(lambda: OpenAIClient(api_key)),
                 live.gate(),
                 settings,
                 runtime=live.runtime,

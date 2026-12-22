@@ -47,6 +47,9 @@ for family in core; do
        | select(([.environment[]?.name] | index($name)) == null) | .name] | join(",")' <<<"$current")
     [ -z "$missing" ] || fail "task definition lacks $name in: $missing; apply Terraform first (scripts/tf_safe.sh)"
   done
+  # #220: only the worker reads WORKER_RUNS; without it the new worker does not start.
+  jq -e '[.containerDefinitions[] | select(.name == "worker") | .environment[]?.name] | index("WORKER_RUNS")' \
+    <<<"$current" >/dev/null || fail "task definition lacks WORKER_RUNS in: worker; apply Terraform first (scripts/tf_safe.sh)"
   next=$(jq --arg tag "$TAG" --arg repo "/$PREFIX/engine:" '
     {family, networkMode, requiresCompatibilities, executionRoleArn, taskRoleArn, volumes,
      containerDefinitions: [.containerDefinitions[]

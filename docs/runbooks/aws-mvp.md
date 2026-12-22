@@ -161,6 +161,7 @@ Owner decisions (2026-11-17): the model comes through the S3 backups bucket; cha
     | `CAMPAIGN_COOLDOWN_DAYS` | `7` |
     | `CART_MAX_RUNS` (#232, PR-8: a cart gets a new run only when earlier runs sent nothing) | `3` |
     | `CONTACT_ALLOWED_HOURS` (#227: `execute` refuses outside these hours on the customer's clock and leaves the run as it is) | `10-20` |
+    | `WORKER_RUNS` (#220: required in the task definition; Terraform sets `off`, so apply it before the next deploy; #253 turns it on) | `off` |
     | `PRIVACY_RETENTION_DAYS` | `30` |
     | `GATE_TIMEZONE`, `GATE_CURRENCY`, `GATE_DAILY_BUDGET` | `Asia/Riyadh`, `USD`, `450` |
     | `GATE_CATEGORY_MIN_MARGINS` | `{"Furniture / Office":"0.2"}` |
@@ -171,7 +172,7 @@ Owner decisions (2026-11-17): the model comes through the S3 backups bucket; cha
 
     `exec` refuses `--env` names that end in `_KEY`, `_TOKEN`, `_PASSWORD`, `_SECRET`, or `_PEPPER`; secrets come only from SSM through the task definition.
 
-    A cart gets at most one run, ever (#232), so a later session needs new carts. `scripts/erp_session_carts.py` creates two synthetic customers with one cart each through a port forward to Odoo (18069). It writes nothing without `--confirmed-synthetic`, and refuses an Odoo without our fixtures. Then grant consent per customer with `privacy_cli consent grant`, and revoke it at the end:
+    A cart whose message went out gets no other run (PR-8), so a later session needs new carts. `scripts/erp_session_carts.py` creates two synthetic customers with one cart each through a port forward to Odoo (18069). It writes nothing without `--confirmed-synthetic`, and refuses an Odoo without our fixtures. Then grant consent per customer with `privacy_cli consent grant`, and revoke it at the end:
 
     ```bash
     aws ssm start-session --target <instance-id> --document-name AWS-StartPortForwardingSession --parameters portNumber=18069,localPortNumber=18069
