@@ -48,6 +48,7 @@ RATES = {
 GB = 1024**3
 EXTERNAL_SECRETS = (
     "openai-api-key",
+    "anthropic-api-key",  # ADR-0043: read only when LLM_PROFILE is a Claude profile
     "telegram-bot-token",
     "telegram-chat-id",
     "odoo-api-key",
