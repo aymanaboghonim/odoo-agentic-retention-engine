@@ -7,15 +7,15 @@ Issue #135; spec [live-evaluation-and-deploy-gate.md](../specs/live-evaluation-a
 1. Settings > Environments > New environment `llm-eval`:
    - Required reviewers: the owner. Leave "Prevent self-review" **off**: the owner both starts and approves runs (F-091).
    - Deployment branches: `main` only.
-   - Environment secrets: `OPENAI_API_KEY` (the existing key), `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` (project `aorte-mvp`, US). Paste each value from its file outside the repo; never into a command that prints it.
+   - Environment secrets: `OPENAI_API_KEY` (the existing key), `ANTHROPIC_API_KEY` (only for a Claude profile), `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` (project `aorte-mvp`, US). Paste each value from its file outside the repo; never into a command that prints it.
 2. Settings > Actions > General > Workflow permissions: turn on "Allow GitHub Actions to create and approve pull requests" (F-091). Keep the default token read-only.
 
 ## Run it
 
-- It starts by itself after a merge to `main` that changes a covered file (the list is in `scripts/eval_fingerprint.py`). Or start it by hand: `gh workflow run llm-eval.yml --ref main`.
+- It starts by itself after a merge to `main` that changes a covered file (the list is in `scripts/eval_fingerprint.py`). Or start it by hand: `gh workflow run llm-eval.yml --ref main`. Add `-f profile=<name>` to evaluate another LLM profile from `src/engine/llm_profiles.json`; without it the default one runs.
 - The `evaluate` job waits for approval. Approve to pay; reject, or leave it pending, to skip. Only the newest run per fingerprint matters; reject older pending runs.
 - Stages print as `stage=...` lines: preflight (no provider call), model load and policy index, per set `smoke` then `evaluation` with `case-i-of-n`, then `langfuse-readback`.
-- Print the current fingerprint locally: `PYTHONPATH=src uv run --no-sync python -m scripts.eval_fingerprint`.
+- Print the current fingerprint locally: `PYTHONPATH=src uv run --no-sync python -m scripts.eval_fingerprint` (add `--profile <name>` for another profile).
 
 ## Report PR
 
@@ -25,6 +25,7 @@ The `report-pr` job opens a tracking issue and a PR `eval: live evaluation repor
 
 `deploy-aws.yml` runs the job `eval-gate` before the deploy job (`scripts/eval_deploy_gate.py`). It computes the commit's fingerprint and looks for `evals/release/results/eval-*/report.json` with the same fingerprint and the same fingerprint inputs (the newest one decides).
 
+- It checks every released LLM profile (ADR-0043); one without a passing report blocks the deploy.
 - No matching report: blocked. Run this workflow on `main`, approve it, and merge its report PR first.
 - G1..G3 failed in the report: blocked; an override does not help.
 - Only G4/G5 failed: blocked unless the deploy is started with `-f quality_override_reason="<why>"`; the reason (one line, at most 300 characters) is written to the job summary.

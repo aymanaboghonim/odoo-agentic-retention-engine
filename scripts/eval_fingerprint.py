@@ -14,12 +14,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+from dataclasses import asdict
 from pathlib import Path
 
-from engine.proposal_provider import MODEL, VERSION
+from engine.proposal_provider import DEFAULT_PROFILE, LLMProfile, get_profile
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = 1
+SCHEMA = 2  # 2: one LLM profile per report (#259)
 # The approved evaluation token limits (#87, Q17); the CI entry uses exactly these.
 INPUT_TOKEN_LIMIT = 4000
 OUTPUT_TOKEN_LIMIT = 8192
@@ -57,6 +58,7 @@ COVERED: tuple[str, ...] = (
 
 # Engine modules that never change the proposal or the gate decision. Each has a reason.
 EXCLUDED: dict[str, str] = {
+    "src/engine/llm_profiles.json": "the evaluated profile's own row is a fingerprint input",
     "src/engine/__init__.py": "package marker",
     "src/engine/approval_api.py": "operator approval after the proposal; tested in make ci",
     "src/engine/approval_cli.py": "operator approval after the proposal; tested in make ci",
@@ -90,26 +92,29 @@ EXCLUDED: dict[str, str] = {
     "src/engine/worker_runs.py": "picks runs for the covered proposal service; no model text rules",
 }
 # Folders whose files must all be classified (EVW-2). Migrations are storage schema.
-CLASSIFIED_GLOBS: tuple[str, ...] = ("src/engine/*.py", "policies/*")
+CLASSIFIED_GLOBS: tuple[str, ...] = ("src/engine/*.py", "src/engine/*.json", "policies/*")
 
 
 def file_digest(root: Path, relative: str) -> str:
     return hashlib.sha256((root / relative).read_bytes()).hexdigest()
 
 
-def fingerprint_inputs(root: Path = ROOT) -> dict[str, object]:
+def fingerprint_inputs(
+    root: Path = ROOT, profile: LLMProfile = DEFAULT_PROFILE
+) -> dict[str, object]:
     return {
         "schema": SCHEMA,
-        "model": MODEL,
-        "prompt_version": VERSION,
+        # The profile's own row, not the whole file: adding or releasing another profile does not
+        # change what this one does.
+        "profile": {key: str(value) for key, value in asdict(profile).items()},
         "input_token_limit": INPUT_TOKEN_LIMIT,
         "output_token_limit": OUTPUT_TOKEN_LIMIT,
         "files": {path: file_digest(root, path) for path in sorted(COVERED)},
     }
 
 
-def fingerprint(root: Path = ROOT) -> str:
-    canonical = json.dumps(fingerprint_inputs(root), sort_keys=True, separators=(",", ":"))
+def fingerprint(root: Path = ROOT, profile: LLMProfile = DEFAULT_PROFILE) -> str:
+    canonical = json.dumps(fingerprint_inputs(root, profile), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -127,12 +132,15 @@ def unclassified(root: Path = ROOT) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Print the evaluation behavior fingerprint")
     parser.add_argument("--paths", action="store_true", help="print the covered paths instead")
+    parser.add_argument("--profile", default=DEFAULT_PROFILE.name, help="the LLM profile")
     args = parser.parse_args()
     missing = unclassified()
     if missing:
         print(f"unclassified behavior files (add to COVERED or EXCLUDED): {missing}")
         return 1
-    print("\n".join(sorted(COVERED)) if args.paths else fingerprint())
+    print(
+        "\n".join(sorted(COVERED)) if args.paths else fingerprint(profile=get_profile(args.profile))
+    )
     return 0
 
 

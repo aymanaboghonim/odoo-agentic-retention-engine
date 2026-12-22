@@ -26,7 +26,7 @@ from engine.gate_ledger import PostgresGateLedger
 from engine.odoo import AbandonedCart, JsonTwoClient, OdooCouponCreator, OdooReader, OdooSettings
 from engine.policy import Gate, GateConfig
 from engine.proposal import ProposalService, ProposalSettings
-from engine.proposal_provider import OpenAIClient
+from engine.proposal_provider import make_client
 from engine.retrieval import MODEL_ID, LocalE5Embedder, PostgresRetriever
 from scripts.gated_execution_review import REVIEW_REQUEST, _show
 from scripts.poc2_evaluation_live import budget_totals
@@ -140,7 +140,7 @@ def main() -> None:
                 raise ValueError("slot and cart ID are required")
             settings = ProposalSettings.from_env(os.environ)
             gate_config = GateConfig.from_env(os.environ)
-            provider = OpenAIClient(os.environ.get("OPENAI_API_KEY", ""))
+            provider = make_client(settings.profile, os.environ)
             cart = preflight_prepare(
                 engine, reader, settings, gate_config, slot=args.slot, cart_id=args.cart_id
             )

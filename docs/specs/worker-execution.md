@@ -53,7 +53,7 @@ Abuse case: given a cart whose product name contains instructions, when the work
 
 The Terraform change is part of #253:
 
-- The worker gains one secret, `OPENAI_API_KEY`. It already has the Odoo API key. It does not get the Telegram token.
+- The worker gains one secret, the key of its LLM profile's provider (`OPENAI_API_KEY` for the default, ADR-0043). It already has the Odoo API key. It does not get the Telegram token.
 - It needs the embedding model files (read-only mount) and must start after `model-sync`. Only the operator container has them now.
 - Loading the embedding model adds memory to an always-on container (its reservation is 512 MiB). The amount is unknown and must be measured before the Terraform change.
 
