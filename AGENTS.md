@@ -42,6 +42,8 @@ Skills live in `.claude/skills/`. Invoke the one that matches the task with the 
 - `architecture-diagrams`: C4 levels, notation, and the check of every arrow against code or Terraform.
 - `incident-review`: root cause after a failure, a guard for the whole class, and a public-safe row in the pitfalls register.
 - `security-audit`: free security checks, then the read-only `security-reviewer` agent; findings stay private.
+- `docs-audit`: free document checks, then the read-only `docs-reviewer` agent, which compares claims with the code.
+- `pitfall-check`: before a deploy, an AWS or workflow change, a paid run or a live session, run the guards of the past mistakes that apply.
 - `observability`: PII-safe spans, metrics, and logs; allowlist, naming, caps, and export checks.
 
 More skills (Odoo adapter, infra and deploy, release) are added when the first issue needs them. Claude Code reads this file through `CLAUDE.md`; path-scoped rules are in `.claude/rules/`.
