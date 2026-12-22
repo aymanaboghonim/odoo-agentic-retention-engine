@@ -53,7 +53,7 @@ def test_capacity_preflight_fails_before_proposal_if_key_missing(tmp_path: Path)
     with (
         patch.dict("os.environ", {}, clear=True),
         patch("scripts.full_stack_measure.command") as command,
-        pytest.raises(ValueError, match="OPENAI_API_KEY"),
+        pytest.raises(ValueError, match="ANTHROPIC_API_KEY"),
     ):
         preflight(["docker", "compose"], tmp_path, uuid.uuid4(), "initial")
     command.assert_not_called()
@@ -68,7 +68,7 @@ def test_recovery_preflight_selects_the_recovery_claim(tmp_path: Path) -> None:
         }
     ]
     with (
-        patch.dict("os.environ", {"OPENAI_API_KEY": "test-key"}, clear=True),
+        patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}, clear=True),
         patch(
             "scripts.full_stack_measure.command",
             side_effect=[json.dumps(network), services, "", ""],

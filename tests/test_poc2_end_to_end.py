@@ -37,7 +37,7 @@ from engine.policy import (
 )
 from engine.proposal import ProposalService, ProposalSettings
 from engine.proposal_budget import Rate, ReviewBudget
-from engine.proposal_provider import ProviderResult
+from engine.proposal_provider import ProviderResult, get_profile
 from engine.retrieval import DIMENSIONS, MODEL_ID, PostgresRetriever, SearchResult
 from engine.runs import RunState
 from engine.synthetic_scan import SyntheticCartScanner
@@ -430,6 +430,7 @@ def test_poc2_live_runner_records_gate_result_and_prevents_reuse(
         8192,
         Rate(Decimal("0.125"), Decimal("0.5"), "test"),
         ReviewBudget(REVIEW_ID, Decimal("1")),
+        profile=get_profile("luna-low"),  # this runner knows only the Luna prompt (#276)
     )
     with engine.connect() as conn:
         existing_review = conn.execute(

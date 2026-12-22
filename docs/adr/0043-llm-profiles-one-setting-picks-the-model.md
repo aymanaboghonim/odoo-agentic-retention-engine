@@ -1,6 +1,6 @@
 # ADR-0043: LLM profiles: one setting picks the model
 
-- Status: accepted (owner, 2026-12-22)
+- Status: accepted (owner, 2026-12-22); the default profile superseded in part by [ADR-0044](0044-claude-haiku-is-the-default-model.md)
 - Date: 2026-12-22
 - Issue: #259
 - Extends: [ADR-0003](0003-llm-interface-and-model-selection.md) (one LLM interface) and [ADR-0031](0031-live-evaluation-workflow-and-fingerprint-deploy-gate.md) (fingerprint deploy gate). The model stays Luna `low` ([ADR-0016](0016-s2-llm-evaluation-and-model-selection.md)).
