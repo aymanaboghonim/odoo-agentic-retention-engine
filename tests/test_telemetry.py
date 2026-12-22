@@ -312,7 +312,9 @@ class Run:
             None,
             self.mode == "erp",
         )
-        ProposalService(self.db, self.reader, Policies(), Provider(), self.gate, settings).generate(
+        ProposalService(
+            self.db, self.reader, Policies(), Provider(), self.gate, settings, actor="test"
+        ).generate(
             self.run_id,
             customer_id=self.customer,
             cart_id=self.order,

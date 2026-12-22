@@ -129,6 +129,7 @@ def service(
     provider: FakeProvider,
     carts: Carts | None = None,
     ladder: str = DEMO_LADDER,
+    actor: str = "test",
 ) -> ProposalService:
     gate = Gate(
         GateConfig.from_env(
@@ -151,6 +152,7 @@ def service(
         ProposalSettings(
             True, Decimal("1"), 100, 100, Rate(Decimal("0.125"), Decimal("0.5"), "F-005")
         ),
+        actor=actor,
     )
 
 
@@ -187,6 +189,49 @@ def test_proposal_valid_with_fake_provider(db: sa.Engine, run_id: uuid.UUID) -> 
             ).scalar_one()
             == row["fingerprint"]
         )
+
+
+@pytest.mark.parametrize("actor", ["worker", "erp-operator"])
+@pytest.mark.parametrize(
+    ("outcome", "last"),
+    [
+        ("auto", RunState.EVALUATING_POLICY),
+        ("approval", RunState.AWAITING_APPROVAL),
+        ("refused", RunState.REJECTED),
+        ("failed", RunState.FAILED),
+    ],
+)
+def test_proposal_events_name_who_started_it(
+    db: sa.Engine, run_id: uuid.UUID, actor: str, outcome: str, last: RunState
+) -> None:
+    """#249, AP-12: every event of a model proposal names its starter, on every way out."""
+    provider = FakeProvider()
+    ladder = '{"50": "12"}' if outcome == "approval" else "{}"
+    if outcome == "refused":
+        provider.result = ProviderResult(
+            '{"action":"refuse","customer_message":"I cannot help.","price_claim":null,'
+            '"currency":null,"proposed_discount_percent":null}',
+            10,
+            20,
+            True,
+        )
+    elif outcome == "failed":
+        provider.result = ProviderResult("not-json", 10, 20, True)
+    svc = service(db, provider, ladder=ladder, actor=actor)
+    if outcome == "failed":
+        with pytest.raises(ProposalError):
+            generate(svc, run_id)
+    else:
+        generate(svc, run_id)
+    created, *rest = RunRepository(db).get_events(run_id)
+    assert created.to_state is RunState.RECEIVED
+    assert rest[-1].to_state is last
+    assert {event.actor for event in rest} == {actor}
+
+
+def test_proposal_without_an_actor_is_refused(db: sa.Engine) -> None:
+    with pytest.raises(ValueError, match="named actor"):
+        service(db, FakeProvider(), actor=" ")
 
 
 def test_proposal_rejects_cross_customer_context(db: sa.Engine, run_id: uuid.UUID) -> None:

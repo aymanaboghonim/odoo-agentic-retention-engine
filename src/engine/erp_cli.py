@@ -274,6 +274,7 @@ def propose(live: _Live, args: argparse.Namespace) -> None:
                 live.gate(),
                 settings,
                 runtime=live.runtime,
+                actor=OPERATOR_ACTOR,
             ).generate(
                 args.run_id,
                 customer_id=customer,

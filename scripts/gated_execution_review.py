@@ -414,6 +414,7 @@ def prepare(args: argparse.Namespace) -> None:
                     make_client(settings.profile, os.environ),
                     gate,
                     settings,
+                    actor="synthetic-review-operator",
                 )
                 service.generate(
                     run_id,

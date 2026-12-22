@@ -35,7 +35,7 @@ The tests are in `tests/test_worker_runs.py`.
 | WE-8 | A run outside the contact hours is not changed and does not use up the pass, so runs behind it still go out. | `test_waiting_run_does_not_block_the_queue` |
 | WE-9 | One failing run never stops the loop, the scan or the other runs. An uncertain send is held and never resent. | `test_failing_run_does_not_stop_the_pass`, `test_worker_never_resends`, `test_missing_embedding_model_fails_no_run` |
 | WE-10 | A run that a crash left between two steps is closed after `WORKER_INTERRUPTED_MINUTES`, so it no longer blocks its customer: `completed` when its message is confirmed, else `failed`. An uncertain effect stays with reconciliation. PR-8 decides about a retry. | `test_interrupted_proposal_is_failed`, `test_interrupted_execution_is_closed_without_a_resend` |
-| WE-11 | Every execution event names its starter: `worker` or `erp-operator` (EX-11). Model proposals still say `system` (#249). | `test_execution_events_name_who_started_it` |
+| WE-11 | Every proposal and execution event names its starter: `worker` or `erp-operator` (AP-12, EX-11). | `test_proposal_events_name_who_started_it`, `test_execution_events_name_who_started_it` |
 
 ## Behavior
 

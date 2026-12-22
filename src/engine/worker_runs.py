@@ -325,7 +325,9 @@ def build_worker_runs(
         )
 
     def proposer(current: ProposalSettings) -> ProposalService:
-        return ProposalService(engine, reader, retriever, provider, gate, current, runtime=runtime)
+        return ProposalService(
+            engine, reader, retriever, provider, gate, current, runtime=runtime, actor=WORKER_ACTOR
+        )
 
     return WorkerRuns(
         engine,

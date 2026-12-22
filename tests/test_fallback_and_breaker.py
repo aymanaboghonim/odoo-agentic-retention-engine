@@ -257,6 +257,7 @@ class Harness:
                 True, Decimal("1"), 100, 100, Rate(Decimal("0.125"), Decimal("0.5"), "F-005")
             ),
             runtime=self.guard,
+            actor="test",
         ).generate(
             run_id,
             customer_id=9,
@@ -480,6 +481,7 @@ def test_halted_creates_no_runs_and_no_effects(h: Harness) -> None:
                 True, Decimal("1"), 100, 100, Rate(Decimal("0.125"), Decimal("0.5"), "F-005")
             ),
             runtime=h.guard,
+            actor="test",
         ).generate(refused, customer_id=9, cart_id=1, language="en", request="Please remind me")
     assert h.state_of(refused) is RunState.RECEIVED and h.provider.calls == provider_calls
     assert h.count("proposal_budget", refused) == 0

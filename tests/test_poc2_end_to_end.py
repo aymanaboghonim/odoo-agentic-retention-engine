@@ -258,6 +258,7 @@ def generate(
         ProposalSettings(
             True, Decimal("1"), 100, 100, Rate(Decimal("0.125"), Decimal("0.5"), "F-005")
         ),
+        actor="test",
     ).generate(
         run_id,
         customer_id=carts.cart.partner_id,
