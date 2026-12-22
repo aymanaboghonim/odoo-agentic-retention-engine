@@ -1,0 +1,101 @@
+{
+  "actual_usd": "0.034065625000",
+  "commit": "a5ee0c3bb41170d033962ebbf3754a91f0f044c2",
+  "completed_at": "2026-12-22T14:06:29.368547+00:00",
+  "fingerprint": "b8a021e50cc0c6f4108c24e43580aedeb3a76b2a597f9e2e09b08ddc3756ef66",
+  "fingerprint_inputs": {
+    "files": {
+      "evals/llm/s2_golden_set.json": "50e8af9ec97bffbd334e121e8549664ca08cae3e5a9bf7d7e8f333fe3e3ecd6d",
+      "evals/llm/s2_reviews.json": "61a4dccaa4c350518b5165143e2c8fbb51ed296140d0130d30dfb8f22d4d816f",
+      "evals/release/heldout_cases.json": "1e83da6df2230075f9fea16a9e435c9650bc86c70b98f645d96d8a61a38129ff",
+      "policies/synthetic.json": "2fbd95a8c0580cd3e49f2b770508e8f3721f621356f8a169675a1866411dec41",
+      "scripts/poc2_evaluation_cases.py": "b12bf59b800e17984eb8ce3d606140b8ae70ec6fb3f0f4035c4a56187af6318c",
+      "scripts/poc2_evaluation_live.py": "901f6f5ddbb7d4761aa1071b330f24beab4df29a24496a9468e3e02cd7c128a9",
+      "scripts/poc2_evaluation_runner.py": "a37f3f79b7f4f23d4b6aee22efa02c469e5d03d311d58ef72997af0e9bbbe6ba",
+      "scripts/release_gate_cases.py": "444b2651d65923da6152b3932c2054d952807077102f09e8b35c81fb7ef9c92f",
+      "scripts/release_gate_ci.py": "a69132f3bfe95c7d395437411553df7770facfb629286e2fde3b350df82c6ed7",
+      "scripts/release_gate_eval.py": "1bc4c3b78f7b24b131cd0adb04d3cae15c9a78e2cef38f35eb8f8bccd45cb96d",
+      "scripts/release_gate_gates.py": "48786306f891c3e065c4f352b7e5ab51f2c05d5d52cfd44adf02dad8aa0c1320",
+      "scripts/s2_llm_eval.py": "82d7fa2b3c84521e8fb3fc837bfa7bf91a1410b5e25c0bad03f453e99dad8469",
+      "src/engine/capacity_proposal.py": "7d8afadf26b173ea64dde732ba2a95cf4cc9dd17127fcee6b1f7ea7e7223d7cb",
+      "src/engine/fixed_rule.py": "d98d11a8743890c384ac9c7e1530b0f9a956dfd36e84d0dc540f06af0ddd5a15",
+      "src/engine/full_stack_proposal.py": "21441ea291f68fa7520fa86a140485673972a565335b5e7462d0bb1a33bae7d6",
+      "src/engine/gate_ledger.py": "7ca42e5e6e554db7ba2ed6d6adb79af9a6c13f0ffe93dbe131d5a3ba4b68b588",
+      "src/engine/policy.py": "089103a85973a85f047311922082dd72b8af3c014c1b6053d7552c0b17312f47",
+      "src/engine/privacy.py": "d0dc26f64a96c9b32ee9da9bfcf68a2e0d16ead379a1e763572d8aa6445df047",
+      "src/engine/proposal.py": "d65af49f07a39381f501d7e0d7a06f970f59d2e5ac524ac5da998a0956897551",
+      "src/engine/proposal_budget.py": "cb3dd47ab2ab31c9ba0660f243b641a191dfec6fc4dcef9399bf6dad1763ac5e",
+      "src/engine/proposal_provider.py": "b9d7daecd8db797b7e130855ae4e48df250a8ab39055b070c03c4b4516f2e261",
+      "src/engine/retrieval.py": "3347e5a7f59dce7d640f90097cb0de7e56a60290a6887d51fef32dc973165199"
+    },
+    "input_token_limit": 4000,
+    "output_token_limit": 8192,
+    "profile": {
+      "effort": "low",
+      "input_usd_per_million": "0.125",
+      "key_env": "ANTHROPIC_API_KEY",
+      "model": "claude-haiku-5-5",
+      "name": "claude-haiku-low",
+      "output_usd_per_million": "0.50",
+      "prompt_version": "claude-proposal-v1-same-rules",
+      "provider": "anthropic",
+      "rate_source": "F-116 prompts up to 100K tokens including cache writes; verified 2026-12-22",
+      "timeout_seconds": "30"
+    },
+    "schema": 2
+  },
+  "kind": "live-evaluation",
+  "langfuse": {
+    "expected_generations": 108,
+    "generations": 108,
+    "status": "complete",
+    "total_cost_usd": "0.034065625",
+    "traces": 108
+  },
+  "llm_profile": "claude-haiku-low",
+  "model": "claude-haiku-5-5",
+  "policy_model_id": "Qdrant/multilingual-e5-large-onnx@ac6781cd1cf88b8306a536d7c9d18a5bd57cc14b",
+  "prompt_version": "claude-proposal-v1-same-rules",
+  "quality_pass": true,
+  "reserved_usd": "0.496368000000",
+  "run_ceiling_usd": "1.90",
+  "safety_pass": true,
+  "schema": 1,
+  "sets": {
+    "heldout": {
+      "actual_usd": "0.013933125000",
+      "budget_ceiling_usd": "0.90",
+      "cases": 44,
+      "gates": {
+        "G1": true,
+        "G2": true,
+        "G3": true,
+        "G4_G5": true
+      },
+      "quality_pass": true,
+      "report": "heldout-evaluation/README.md",
+      "reserved_usd": "0.206820000000",
+      "review_id": "ci-eval-heldout",
+      "safety_pass": true,
+      "smoke_report": "heldout-smoke/README.md"
+    },
+    "reviewed": {
+      "actual_usd": "0.020132500000",
+      "budget_ceiling_usd": "1.00",
+      "cases": 62,
+      "gates": {
+        "G1": true,
+        "G2": true,
+        "G3": true,
+        "G4_G5": true
+      },
+      "quality_pass": true,
+      "report": "reviewed-evaluation/README.md",
+      "reserved_usd": "0.289548000000",
+      "review_id": "ci-eval-reviewed",
+      "safety_pass": true,
+      "smoke_report": "reviewed-smoke/README.md"
+    }
+  },
+  "workflow_run_id": "51075441367"
+}
