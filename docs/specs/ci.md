@@ -19,7 +19,7 @@ Non-goals: test live APIs, use paid services, validate external links over the n
 | ID | Must always be true | Check |
 | :-- | :-- | :-- |
 | CI-1 | Local and GitHub CI run the same `make ci` command. | Workflow source and local run |
-| CI-2 | Dependency versions are locked and workflow actions are pinned to immutable refs. | `uv sync --locked`; workflow review |
+| CI-2 | Dependency versions are locked and workflow actions are pinned to immutable refs. | `uv sync --locked`; `scripts/check_workflow_security.py` |
 | CI-3 | A feature branch is named `<type>/<N>-short-slug`; every branch commit says `Refs #N`; PR body says `Closes #N`. | `scripts/check_traceability.py`, `test_branch_name_has_a_type_and_an_issue` |
 | CI-4 | No verified fact is older than 90 days; unknown facts remain visibly unverified. | `scripts/check_facts_freshness.py` |
 | CI-5 | Python checks run when Python files exist and skip clearly when they do not. | Ruff, mypy and pytest runner scripts |
@@ -32,6 +32,8 @@ Non-goals: test live APIs, use paid services, validate external links over the n
 | CI-12 | Every test that a spec names exists, in the file it names (#256). The check compares names; whether the test proves the invariant is a review question. | `scripts/check_doc_drift.py`, `test_a_missing_or_moved_test_is_reported` |
 | CI-13 | Every setting that `src/engine/` reads is named in `.env.example` or a document, and nothing in `.env.example` is unused (#256). | `scripts/check_doc_drift.py`, `test_an_undocumented_or_unused_setting_is_reported` |
 | CI-14 | Every row of the [pitfalls register](../pitfalls.md) has an issue as evidence and a guard that exists, and the public file has no text shaped like an identifier, address or key (#257). | `scripts/check_pitfalls.py`, `test_an_incomplete_row_is_refused`, `test_an_identifier_is_refused_and_not_printed` |
+| CI-15 | Every workflow follows the same security rules (#282): no trigger that runs a stranger's content with rights, no write by default, actions and images pinned, a time limit on each job, secrets and OIDC only in an environment and only from `main`, and no form or event text inside a script. Environment settings are not visible to it. | `scripts/check_workflow_security.py`, `test_each_rule_fails_on_a_bad_workflow` |
+| CI-16 | A custom agent can only read (#282, [ADR-0045](../adr/0045-read-only-reviewer-agents.md)). | `scripts/check_agent_config.py`, `test_an_agent_that_can_do_more_than_read_is_refused` |
 
 ## Behavior
 
