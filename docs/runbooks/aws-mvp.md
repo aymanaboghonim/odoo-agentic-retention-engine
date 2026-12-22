@@ -80,7 +80,7 @@ aws sts get-caller-identity --profile aws-mvp --query Arn --output text
    scripts/aws_mvp_secrets.sh openai-api-key --from-file <path-to-key-file> --apply
    ```
 
-   The same works for `telegram-bot-token` and `odoo-api-key`. Without `--from-file` the script prompts with hidden input. The value goes to a private temp file (mode 600) that is deleted after the call.
+   The same works for `anthropic-api-key`, `telegram-bot-token` and `odoo-api-key`. A Claude profile needs `anthropic-api-key` and `LLM_PROFILE` in `engine_settings`; set the profile only after the image that releases it is deployed (ADR-0043). Without `--from-file` the script prompts with hidden input. The value goes to a private temp file (mode 600) that is deleted after the call.
 
 ## Live deploy and smoke (#97)
 
@@ -189,6 +189,7 @@ Owner decisions (2026-11-17): the model comes through the S3 backups bucket; cha
     | `CART_MAX_RUNS` (#232, PR-8: a cart gets a new run only when earlier runs sent nothing) | `3` |
     | `CONTACT_ALLOWED_HOURS` (#227: `execute` refuses outside these hours on the customer's clock and leaves the run as it is) | `10-20` |
     | `WORKER_RUNS` (#220: required in the task definition; Terraform sets `off`, so apply it before the next deploy; #253 turns it on) | `off` |
+    | `LLM_PROFILE` (#269, ADR-0043: a released profile of the deployed image; `engine_settings` overrides it) | `luna-low` |
     | `PRIVACY_RETENTION_DAYS` | `30` |
     | `GATE_TIMEZONE`, `GATE_CURRENCY`, `GATE_DAILY_BUDGET` | `Asia/Riyadh`, `USD`, `450` |
     | `GATE_CATEGORY_MIN_MARGINS` | `{"Furniture / Office":"0.2"}` |
