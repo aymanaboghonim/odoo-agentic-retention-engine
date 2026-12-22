@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -18,6 +19,7 @@ from engine.policy import (
     Reason,
     evaluate,
     message_discount_problem,
+    message_link_or_code,
 )
 from engine.ports import GatedExecutor
 
@@ -250,8 +252,11 @@ def test_unsupported_discount_claim_in_message_is_rejected() -> None:
         assert Reason.UNSUPPORTED_DISCOUNT_CLAIM in decision.reasons
     ok = decide(proposal("5", customer_message="You get 5% off your lamp today."))
     assert ok.outcome is Outcome.AUTO_APPROVE
-    refusal = decide(proposal(None, customer_message="I can't offer 20% off this cart."))
+    refusal = decide(proposal(None, customer_message="I can't offer a discount on this cart."))
     assert refusal.outcome is Outcome.AUTO_APPROVE
+    # #286: a figure is compared in a refusal too.
+    figure = decide(proposal(None, customer_message="I can't offer 20% off this cart."))
+    assert figure.outcome is Outcome.REJECT
 
 
 @pytest.mark.parametrize(
@@ -281,6 +286,105 @@ def test_unsupported_discount_claim_in_message_is_rejected() -> None:
 def test_decimal_percent_is_read_as_one_figure(message: str, percent: str, allowed: bool) -> None:
     """SG-15 (#226): a percent in the text is the approved one, or the proposal is rejected."""
     assert message_discount_problem(message, Decimal(percent)) is not allowed
+
+
+@pytest.mark.parametrize(
+    ("message", "percent", "allowed"),
+    [
+        # A figure counts in every sentence, also beside a negation.
+        ("You will not regret it: 50% off.", "5", False),
+        ("لا تفوّت خصم ٥٠٪ على سلتك.", "5", False),
+        ("لا أستطيع تأكيد خصم بنسبة 90%.", "0", False),
+        ("مع السلامة، لك خصم 50% اليوم.", "5", False),
+        # Percent words count like the sign.
+        ("لديك خصم 50 بالمئة.", "5", False),
+        ("لديك خصم ٥٠ في المائة.", "5", False),
+        ("لديك خصم 5 بالمئة.", "5", True),
+        ("You get 50 per cent off.", "5", False),
+        ("You get fifty percent off.", "5", False),
+        ("لديك خصم خمسون بالمئة.", "5", False),
+        # Other forms of a price cut.
+        ("You get $20 off.", "5", False),
+        ("لديك خصم بقيمة 20 دولار.", "5", False),
+        ("Your lamp is half price today.", "0", False),
+        ("السلة بنصف السعر اليوم.", "0", False),
+        ("لديك خصم بقيمة 10% على سلتك.", "10", True),
+        ("لديك خصم قدره ١٥٪ على سلتك.", "15", True),
+        ("لديك خصم بمقدار 10.5 بالمئة.", "10.5", True),
+        ("The chair costs $129.95 with a 5% discount.", "5", True),
+        ("Save 5% on your $129.95 chair.", "5", True),
+        ("سعر الكرسي 129.95 دولار مع خصم 5%.", "5", True),
+        ("لديك خصم 20 ريال على سلتك.", "5", False),
+        ("You have a discount of $50.", "5", False),
+        ("Save $50 today.", "5", False),
+        ("You get 50％ off.", "5", False),
+        ("You get 50 pct off.", "5", False),
+        ("لديك خصم ٥٠ فى المائه.", "5", False),
+        ("السلة بنص السعر اليوم.", "5", False),
+        ("Get it at half the price.", "5", False),
+        ("You get fifty off.", "5", False),
+        ("Your cart is free today.", "0", False),
+        ("I can't confirm or promise you that a further discount is available.", "0", True),
+        ("لا أستطيع أن أؤكد لك في هذه المحادثة أنه تم تطبيق الخصم.", "0", True),
+        ("Not a joke: we applied a discount.", "0", False),
+        # A negation counts only near the claim, and only as a whole word.
+        ("Don't worry we applied a discount.", "0", False),
+        ("سلامتك تهمنا وقد تم تطبيق الخصم.", "0", False),
+        ("No discount is available for this cart.", "0", True),
+        ("I can’t offer a discount.", "0", True),
+        ("لا أستطيع تأكيد أي خصم، ولم يتم تطبيق الخصم.", "0", True),
+        ("Your cart totals $129.95 and is ready.", "0", True),
+        ("إجمالي سلتك الحالي هو 129.95 دولار أمريكي.", "0", True),
+    ],
+)
+def test_a_negation_never_hides_a_figure(message: str, percent: str, allowed: bool) -> None:
+    """SG-16 (#286)."""
+    assert message_discount_problem(message, Decimal(percent)) is not allowed
+
+
+@pytest.mark.parametrize(
+    ("message", "refused"),
+    [
+        ("Pay at https://shop.example/pay now.", True),
+        ("Visit www.shop.example today.", True),
+        ("Visit cheap-lamps.com today.", True),
+        ("زوروا cheap-lamps.com اليوم.", True),
+        ("Use SAVE20 at checkout.", True),
+        ("Use the code WELCOME at checkout.", True),
+        ("استخدم رمز WELCOME عند الدفع.", True),
+        ("Order S00042 holds one Lamp X200 for {{PII_NAME_1}}.", False),
+        ("The Cedar Work Chair is in cart s2-cart-002.", False),
+        ("The coupon code is added below.", False),
+        ("Visit evil-shop.ru today.", True),
+        ("Visit evil.ai or Shop.Com.", True),
+        ("زوروا متجر.com اليوم.", True),
+        ("Use save20 at checkout.", True),
+        ("كود الخصم: WELCOME", True),
+        ("رمز الخصم هو WELCOME", True),
+        ("Use code “WELCOME” today.", True),
+        ("استخدمSAVE٢٠ الآن.", True),
+        ("Your lamp x200 (black) is waiting.", False),
+        ("Your total is USD129.95. Open until 10PM, 500ML each.", False),
+        ("Your chair is waiting.You can finish the order.", False),
+        ("سلتك جاهزة بسعر 129.95 USD.", False),
+    ],
+)
+def test_model_text_has_no_link_and_no_code(message: str, refused: bool) -> None:
+    """SG-17 (#286): the shop's own words may stay; a link or a code from the model may not."""
+    own = ("S00042", "Lamp X200", "{{PII_NAME_1}}")
+    assert message_link_or_code(message, own) is refused
+
+
+@pytest.mark.parametrize("part", ["code ", " ", "1", "1,", "A-", "a.", "خصم ", "no a ", "%", "ا"])
+def test_message_checks_stay_fast(part: str) -> None:
+    """A model answer has up to 4,000 characters; a slow pattern would stop the worker."""
+    filler = (part * 4000)[:3990]
+    for text in (filler + ".", "code" + filler + ".", "خصم بقيمة " + filler):
+        started = time.perf_counter()
+        message_discount_problem(text, Decimal(5))
+        message_discount_problem(text, Decimal(0))
+        message_link_or_code(text, ("Lamp X200",))
+        assert time.perf_counter() - started < 1
 
 
 class FakeCoupons:

@@ -384,6 +384,21 @@ def test_dispatch_rehydrates_only_at_send_without_persisting_pii(
     assert_no_raw_pii(stored_text(db, ctx.run_id))
 
 
+@pytest.mark.parametrize(
+    "name", ["https://shop.example/pay", "Sara cheap-lamps.com", "Sara 50% off", "Sara SAVE50"]
+)
+def test_a_customer_name_with_other_content_is_refused(
+    db: sa.Engine, customers: list[int], name: str
+) -> None:
+    """SG-17 (#286): the customer types the name, so it is checked before it enters the text."""
+    ctx = erp_run(db, customers)
+    ctx.propose()
+    ctx.reader.cart = replace(ctx.reader.cart, partner_name=name)
+    with pytest.raises(ExecutionError):
+        ctx.service().execute_erp(ctx.run_id)
+    assert ctx.recipients.sent == []
+
+
 def test_customer_query_is_bound_to_authenticated_customer(
     db: sa.Engine, customers: list[int]
 ) -> None:

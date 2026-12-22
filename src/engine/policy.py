@@ -3,7 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+import unicodedata
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -236,19 +237,74 @@ class LedgerPeek(Protocol):
     ) -> Reason | None: ...
 
 
-_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٪٫", "0123456789%.")
-# #226: one figure, with its decimal or thousands separators ("10.5%", "10,5%", "١٠٫٥٪").
-# The sign may also come first, as in Arabic text ("٪١٥"), but not after another figure.
-_FIGURE = r"\d+(?:[.,،٬]\d+)*"
-_PERCENT = re.compile(
-    rf"({_FIGURE})\s*(?:%|percent(?:age)?\b)|(?<!\d)(?<!\d\s)%\s?({_FIGURE})", re.IGNORECASE
+# ---------------------------------------------------------------- the customer message
+# Text checks (SG-10, SG-15 to SG-17, AP-13). They are a second check: the money is limited by
+# the structured discount, the ladder and the coupon. They look for the known forms, so a pass
+# does not prove that a text is right. Every pattern must stay fast on 4,000 characters: a
+# repeated part never stands next to another one that can match the same characters.
+
+_CHARACTERS = str.maketrans(
+    {
+        **dict(zip("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789", strict=True)),
+        "٪": "%",
+        "٫": ".",
+        "。": ".",
+        "ى": "ي",
+        "’": "'",
+        "‘": "'",
+        **dict.fromkeys("“”„«»", '"'),
+        **dict.fromkeys("–—", "-"),
+        # Characters that a reader does not see: joiners, direction marks, tatweel, soft hyphen.
+        **dict.fromkeys("\u200b\u200c\u200d\u200e\u200f\u2060\ufeff\u061c\u00ad\u0640"),
+    }
 )
+
+
+def _normal(text: str) -> str:
+    return unicodedata.normalize("NFKC", text).translate(_CHARACTERS)
+
+
+# ---------------------------------------------------------------- discounts
+
+# #226: one figure with its separators ("10.5%", "10,5%", "١٠٫٥٪"). `++` never gives a digit back,
+# so "10%" is never read as "1", and a figure starts only at its first digit.
+_FIGURE = r"(?<!\d)(?<!\d[.,،٬])\d++(?:[.,،٬]\d++)*+"
+_PERCENT_WORD = r"(?:percent(?:age)?\b|per\s++cent\b|pct\b|(?:بال|في\s++ال)(?:مئ|مائ|مي)[ةه](?!\w))"
+# The sign may also come first, as in Arabic text ("٪١٥"), but not after another figure.
+_PERCENT = re.compile(
+    rf"({_FIGURE})\s*+(?:%|{_PERCENT_WORD})|(?<!\d)(?<!\d\s)%\s?({_FIGURE})", re.IGNORECASE
+)
+# A percent without a readable figure ("fifty percent") cannot be compared, so it is refused.
+_PERCENT_MARK = re.compile(rf"%|{_PERCENT_WORD}", re.IGNORECASE)
 _DECIMAL_FIGURE = re.compile(r"\d+(?:[.,،]\d{1,2})?")
+_CURRENCY = (
+    r"(?:[$€£]|\b(?:usd|sar|eur|gbp|aed|egp|dollars?|euros?|riyals?|pounds?)\b|"
+    r"(?:دولار|ريال|يورو|جنيه|درهم|دينار)\w{0,3}+)"
+)
+_MONEY = rf"(?:{_CURRENCY}\s*+{_FIGURE}|{_FIGURE}\s*+{_CURRENCY})"
+# An amount of money as the discount; the offer is always a percent. A price next to the offer
+# ("$129.95 with a 5% discount") stays allowed, so the discount word must touch the amount.
+_AMOUNT_OFF = re.compile(
+    rf"{_MONEY}\s++(?:off|discount)\b|"
+    rf"\b(?:save|discount\s++of|off)\s++{_MONEY}|"
+    rf"\b(?:خصم|خصما|خصمًا|توفير|وفر)\s++(?:(?:بقيمة|قدره|بمقدار|بمبلغ)\s++)?{_MONEY}|"
+    rf"خصم\w{{0,2}}+\s++(?:بقيمة|قدره|بمقدار|بمبلغ)\s++{_FIGURE}(?!\s*+(?:%|{_PERCENT_WORD}))",
+    re.IGNORECASE,
+)
 # A separator between two digits belongs to a figure; anywhere else it ends a clause.
 _CLAUSE_END = re.compile(
-    r"(?<!\d)[.,،]+|[.,،]+(?!\d)|[!?؟;\n]+|\b(?:but|however|although|and)\b|لكن|ولكن|بس"
+    r"(?<!\d)[.,،]+|[.,،]+(?!\d)|[!?؟;\n]+|:(?!\d)|\s-+\s|"
+    r"\b(?:but|however|although|and)\b|\b(?:ولكن|لكن|بس)\b"
 )
-_CLAIM_PATTERNS = (
+# Any other price cut: never right, because the system states the offer as a percent.
+_OTHER_CUTS = (
+    re.compile(r"\bhalf(?:[\s-]++the)?[\s-]++(?:off|price)\b", re.IGNORECASE),
+    re.compile(r"\b(?:ten|(?:twen|thir|for|fif|six|seven|eigh|nine)ty)\s++off\b", re.IGNORECASE),
+    re.compile(r"\bget\s++one\s++free\b|\b(?:cart|order)\s++is\s++free\b", re.IGNORECASE),
+    re.compile(r"\bب?(?:نصف|نص)\s++(?:السعر|الثمن)|\b(?:سلتك|طلبك)\s++مجان"),
+)
+# A claim that some discount exists, without a figure: wrong only when there is no offer.
+_CLAIMS = (
     re.compile(
         r"\b(?:apply|applied|offer|offering|grant|granted|give|gave|provide|provided|"
         r"add|added|activate|activated|approve|approved)\b.{0,40}\b"
@@ -260,41 +316,96 @@ _CLAIM_PATTERNS = (
         r"(?:applied|active|available|added|approved|granted)\b",
         re.IGNORECASE,
     ),
-    re.compile(
-        r"(?:تم|جرى)\s+(?:تطبيق|إضافة|تفعيل|اعتماد).{0,40}(?:خصم|عرض|قسيمة|كوبون)",
-        re.IGNORECASE,
-    ),
-    re.compile(
-        r"(?:أمنحك|أعطيك|سأطبق|طبقنا|أضفنا|استفد من).{0,40}(?:خصم|عرض|قسيمة|كوبون)",
-        re.IGNORECASE,
-    ),
+    re.compile(r"(?:تم|جري)\s++(?:تطبيق|إضافة|تفعيل|اعتماد).{0,40}(?:خصم|عرض|قسيمة|كوبون)"),
+    re.compile(r"(?:أمنحك|أعطيك|سأطبق|طبقنا|أضفنا|استفد من).{0,40}(?:خصم|عرض|قسيمة|كوبون)"),
 )
+# Whole words only: the short Arabic words also appear inside other words ("سلامة").
 _NEGATION = re.compile(
-    r"\b(?:not|no|never|cannot|can't|won't|wouldn't|isn't|aren't|don't|doesn't|"
-    r"unable|unavailable|unverified|unconfirmed)\b|لا|لن|لم|ليس|ليست|غير|"
-    r"ما\s*(?:أقدر|يمكن|أستطيع)|مش|مو",
+    r"\b(?:not|never|cannot|can't|won't|wouldn't|isn't|aren't|don't|doesn't|"
+    r"unable|unavailable|unverified|unconfirmed)\b(?!\s(?:worry|miss|forget|wait|hesitate|only)\b)|"
+    r"\bno\s(?:\w{1,20}+\s){0,2}(?:discount|coupon|promo(?:tion)?|offer|deal)s?\b|"
+    r"\b[وف]?(?:لا|لن|لم|ليس|ليست|غير|مش|مو|ما\s?(?:أقدر|يمكن|أستطيع))\b",
     re.IGNORECASE,
 )
+_NEGATION_REACH = 60  # characters before the claim, in the same clause
+
+
+def _claimed(clause: str, patterns: Iterable[re.Pattern[str]]) -> bool:
+    for pattern in patterns:
+        for claim in pattern.finditer(clause):
+            near = clause[max(0, claim.start() - _NEGATION_REACH) : claim.end()]
+            if not _NEGATION.search(near):
+                return True
+    return False
 
 
 def message_discount_problem(message: str | None, proposed: Decimal) -> bool:
-    """Defense in depth: True if the text claims a discount the structured field does not."""
+    """True if the text claims a discount that the structured field does not.
+
+    A figure is compared in every sentence, also in a refusal: a negation next to a figure
+    does not prove that the figure is refused. Only a claim without a figure may be negated.
+    """
     if not message:
         return False
-    normalized = message.translate(_DIGITS).casefold()
-    for clause in _CLAUSE_END.split(normalized):
-        if _NEGATION.search(clause):
-            continue
-        for match in _PERCENT.finditer(clause):
-            figure = match.group(1) or match.group(2)
-            # An ambiguous figure ("1,000%", "3,10,5%") is never read as the approved one.
-            if not _DECIMAL_FIGURE.fullmatch(figure):
-                return True
-            if Decimal(re.sub("[,،]", ".", figure)) != proposed:
-                return True
-        if proposed <= 0 and any(pattern.search(clause) for pattern in _CLAIM_PATTERNS):
+    text = _normal(message).casefold()
+    for match in _PERCENT.finditer(text):
+        figure = match.group(1) or match.group(2)
+        # An ambiguous figure ("1,000%", "3,10,5%") is never read as the approved one.
+        if not _DECIMAL_FIGURE.fullmatch(figure):
             return True
-    return False
+        if Decimal(re.sub("[,،]", ".", figure)) != proposed:
+            return True
+    if _PERCENT_MARK.search(_PERCENT.sub(" ", text)) or _AMOUNT_OFF.search(text):
+        return True
+    patterns = _OTHER_CUTS if proposed > 0 else (*_OTHER_CUTS, *_CLAIMS)
+    return any(_claimed(clause, patterns) for clause in _CLAUSE_END.split(text))
+
+
+# ---------------------------------------------------------------- links and codes
+
+# The system adds the coupon code (`with_coupon_line`); a link or a code from the model is
+# invented. "waiting.You" is a missing space, so a last part like "You" is not an address
+# unless it is a common one.
+_LINK = re.compile(
+    r"https?:|://|\bwww\.|"
+    r"[\w-]\.(?:[a-z]{2,}+|[A-Z]{2,}+)(?![A-Za-z])|"
+    r"[\w-]\.(?i:com|net|org|shop|store|info|site|online|link|app)(?![A-Za-z])|"
+    r"[\w-]\.(?:السعودية|مصر|امارات|شبكة|موقع)\b|"
+    r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])",
+)
+_TOKEN = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{4,}+")
+_UPPER_CODE = re.compile(r"(?=[^A-Z]*[A-Z])(?=[^0-9]*[0-9])[A-Z0-9_-]+")
+_WORD_CODE = re.compile(r"[A-Za-z]{3,}[0-9]{1,4}")  # "save20"
+# A price, a time or a size: "USD129", "10AM", "500ML"; "50OFF" is not one.
+_MEASURE = re.compile(r"(?:USD|SAR|EUR|GBP|AED|EGP)[0-9]+|[0-9]+(?!OFF)[A-Z]{1,3}", re.IGNORECASE)
+_NAMED_CODE = re.compile(
+    r"(?:\b(?i:code|coupon|voucher)|رمز|كود|كوبون|قسيمة)(?:\s++الخصم)?(?:\s++(?i:is|هو))?"
+    r"(?:\s*+[:\"'])?+\s*+[\"']?[A-Z][A-Z0-9_-]{3,}+(?![a-z])"
+)
+
+
+def message_link_or_code(message: str, allowed: Iterable[str] = ()) -> bool:
+    """True if the text holds a link, a web address or a code.
+
+    `allowed` is text that the system gave the model: product names, order references and PII
+    tokens. Each of their words may stay too, because a message often shortens a product name.
+    """
+    text = _normal(message)
+    names = sorted((_normal(name) for name in allowed if name), key=len, reverse=True)
+    for name in names:
+        text = text.replace(name, "x")
+    words = {word.casefold() for name in names for word in _TOKEN.findall(name)}
+    if _LINK.search(text) or _NAMED_CODE.search(text):
+        return True
+    return any(
+        (_UPPER_CODE.fullmatch(token) or _WORD_CODE.fullmatch(token))
+        and token.casefold() not in words
+        and not _MEASURE.fullmatch(token)
+        for token in _TOKEN.findall(text)
+    )
+
+
+# ---------------------------------------------------------------- amounts and the gate
 
 
 def discount_amount(eligible_total: Decimal, percent: Decimal) -> Decimal:

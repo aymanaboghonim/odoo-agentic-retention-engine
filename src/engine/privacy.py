@@ -20,6 +20,7 @@ import sqlalchemy as sa
 from sqlalchemy import Connection, Engine
 
 from engine.db import customer_consents, delete_runs_in_transaction, erasure_requests, runs
+from engine.policy import message_link_or_code
 from engine.runs import TERMINAL_STATES
 
 ConsentChannel = Literal["email", "telegram"]
@@ -196,6 +197,11 @@ def _pattern(entry: _Entry) -> re.Pattern[str]:
     return re.compile(escaped, re.IGNORECASE)
 
 
+def _plain_name(name: str) -> bool:
+    """A name that can stand in a message: no link, code, percent or other content."""
+    return len(name) <= 80 and not re.search(r"[%٪/:@<>]", name) and not message_link_or_code(name)
+
+
 def rehydrate(text: str, token_map: Mapping[str, Any], cart: ContactSource) -> str:
     """Restore tokens from the live Odoo cart of the same customer, or fail closed."""
     if not isinstance(token_map, Mapping) or not isinstance(token_map.get("tokens"), Mapping):
@@ -229,6 +235,9 @@ def rehydrate(text: str, token_map: Mapping[str, Any], cart: ContactSource) -> s
                 raw = words[part]
         if not raw:
             raise PrivacyError("live customer context has no value for a PII token")
+        # #286: the customer types this name, and no other check reads the text after this.
+        if expected == "name" and not _plain_name(raw):
+            raise PrivacyError("the customer name is not usable in a message")
         return raw
 
     restored = TOKEN_LIKE.sub(value, text)

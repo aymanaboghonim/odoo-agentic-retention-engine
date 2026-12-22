@@ -35,6 +35,8 @@ The named tests are the acceptance tests in `tests/test_engine_policy.py` and `t
 | SG-13 | The discount of every proposal is the deterministic ladder's value for the cart (`GATE_OFFER_LADDER`, ADR-0035): the highest step the eligible total reaches, lowered until the margin is above the category floor; 0 for a mixed-category cart, a missing floor or cost, or below the first step. The model's discount field is ignored; the fallback uses the same ladder. | `test_ladder_step_follows_the_eligible_total`, `test_ladder_step_is_lowered_until_the_margin_floor_holds`, `test_ladder_sets_the_discount_never_the_model`, `test_mixed_category_cart_gets_no_offer`, `test_fallback_proposal_carries_the_ladder_offer` |
 | SG-14 | The gate rejects any non-zero discount that is not the ladder's value for the cart (`discount_not_ladder`), whatever built the proposal; the ladder setting is required and validated (thresholds above 0, rising percents, each at most the hard cap); a step above the auto-approve limit always needs a human. | `test_gate_accepts_only_the_ladder_value`, `test_ladder_setting_is_required_and_validated`, `test_top_step_always_needs_a_human_and_keeps_every_cap` |
 | SG-15 | The message check reads a percent as one figure: decimal separators (`10.5%`, `10,5%`, `١٠٫٥٪`) and a sign before the number (`٪١٥`) included. A figure that is ambiguous (`1,005%`) or is not the stored percent is rejected (#226). | `test_decimal_percent_is_read_as_one_figure` |
+| SG-16 | Every percent in the message is the stored one, in every sentence, also beside a negation; percent words in English and Arabic count like the sign, and a percent without a readable figure is rejected. The known other forms of a price cut (an amount of money as the discount, half price, a spelled number with "off", a free cart) are rejected too. A claim without a figure passes only with a whole negation word before it in the same clause (#286). | `test_a_negation_never_hides_a_figure` |
+| SG-17 | The known forms of a link, a web address and a code are found in model text, and in the customer's name before it enters the message; the words of the shop's products, the order numbers and the PII tokens may stay (#286). The checks stay fast on a message of the maximum length. | `test_model_text_has_no_link_and_no_code`, `test_a_customer_name_with_other_content_is_refused`, `test_message_checks_stay_fast` |
 
 ## Behavior
 
@@ -50,6 +52,7 @@ The named tests are the acceptance tests in `tests/test_engine_policy.py` and `t
 - A missing, stale, or incorrectly scoped configuration could permit an unsafe offer. Configuration must be validated and the gate must fail closed.
 - Concurrent approvals could exceed the daily budget unless budget reservation and enforcement are atomic.
 - Ambiguous discount or margin calculations could produce different outcomes at the thresholds. Their bases, currency rounding, and margin definition must be settled before implementation.
+- The message checks know a list of forms. A new wording can pass them. The money is still limited by the ladder, the gate and the maximum of the coupon, so the harm is a wrong promise in the text.
 
 ## Decisions
 
