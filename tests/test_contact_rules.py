@@ -11,7 +11,13 @@ import pytest
 
 from engine.contact_rules import ContactRules
 from engine.fixed_rule import coupon_expiry_text, with_coupon_line
-from engine.odoo import OdooApiError, OdooConfigError, OdooCouponCreator, coupon_days_from_env
+from engine.odoo import (
+    OdooApiError,
+    OdooConfigError,
+    OdooCouponCreator,
+    OrderAmounts,
+    coupon_days_from_env,
+)
 from engine.policy import OfferProposal
 from engine.proposal import CONTACT
 
@@ -84,12 +90,19 @@ def test_odoo_coupon_gets_the_approved_expiry() -> None:
     created: list[dict[str, Any]] = []
 
     class Client:
+        currency = "USD"
+
+        def order_amounts(self, order_id: int, *, partner_id: int) -> OrderAmounts:
+            assert (order_id, partner_id) == (1, 9)
+            return OrderAmounts(1, self.currency, Decimal(100), Decimal(115))
+
         def create_coupon(self, **values: Any) -> Any:
             created.append(values)
             return type("Ref", (), {"code": values["code"]})
 
     class Approval:
         run_id = "run-1"
+        discount_amount = Decimal(5)
 
     def offer(expires: date | None) -> OfferProposal:
         return OfferProposal(
@@ -100,9 +113,14 @@ def test_odoo_coupon_gets_the_approved_expiry() -> None:
     creator = OdooCouponCreator(Client())  # type: ignore[arg-type]
     creator.create(Approval(), offer(date(2999, 1, 1)))  # type: ignore[arg-type]
     assert created[0]["expires"] == date(2999, 1, 1)
+    # OA-8: the approved amount with tax, in the currency of the cart.
+    assert (created[0]["max_amount"], created[0]["currency_id"]) == (Decimal("5.75"), 1)
     for bad in (None, datetime.now(UTC).date(), date(2026, 1, 1)):
         with pytest.raises(OdooApiError, match="expiry"):
             creator.create(Approval(), offer(bad))  # type: ignore[arg-type]
+    Client.currency = "EUR"
+    with pytest.raises(OdooApiError, match="currency"):
+        creator.create(Approval(), offer(date(2999, 1, 1)))  # type: ignore[arg-type]
     assert len(created) == 1
     assert coupon_days_from_env({}) == 7 and coupon_days_from_env({"ODOO_COUPON_DAYS": "3"}) == 3
     for raw in ("0", "soon"):

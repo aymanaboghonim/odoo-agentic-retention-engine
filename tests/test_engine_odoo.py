@@ -21,7 +21,9 @@ from engine.odoo import (
     OdooApiError,
     OdooConfigError,
     OdooSettings,
+    OrderAmounts,
     cart_to_proposal_inputs,
+    coupon_maximum,
 )
 
 ENV = {
@@ -163,6 +165,16 @@ def test_activity_uses_json2_with_bearer_key(server: HTTPServer) -> None:
     assert created["body"]["vals_list"][0]["res_id"] == 12
 
 
+TERMS: dict[str, Any] = {
+    "code": "RET-ABC",
+    "percent": Decimal("10"),
+    "max_amount": Decimal("5.75"),
+    "currency_id": 1,
+    "partner_id": 9,
+    "expires": date(2026, 11, 12),
+}
+
+
 def test_coupon_is_created_as_program_and_card(server: HTTPServer) -> None:
     card = {
         "id": 32,
@@ -180,11 +192,13 @@ def test_coupon_is_created_as_program_and_card(server: HTTPServer) -> None:
         "date_to": "2026-11-12",
         "active": True,
         "reward_ids": [41],
+        "currency_id": [1, "USD"],
     }
     reward = {
         "reward_type": "discount",
         "discount_mode": "percent",
         "discount": 10.0,
+        "discount_max_amount": 5.75,
         "discount_applicability": "order",
         "required_points": 1.0,
     }
@@ -195,15 +209,15 @@ def test_coupon_is_created_as_program_and_card(server: HTTPServer) -> None:
         "/json/2/loyalty.card/create": [[32]],
         "/json/2/loyalty.reward/search_read": [[reward], [reward]],
     }
-    coupon = _client(server).create_coupon(
-        code="RET-ABC", percent=Decimal("10"), partner_id=9, expires=date(2026, 11, 12)
-    )
+    coupon = _client(server).create_coupon(**TERMS)
     assert (coupon.program_id, coupon.card_id, coupon.code) == (31, 32, "RET-ABC")
     program = next(c for c in _Recorder.calls if c["path"].endswith("loyalty.program/create"))
     program_body = cast(dict[str, Any], program["body"])
     reward = program_body["vals_list"][0]["reward_ids"][0][2]
     assert reward["discount"] == 10.0
     assert reward["discount_mode"] == "percent"
+    assert reward["discount_max_amount"] == 5.75
+    assert program_body["vals_list"][0]["currency_id"] == 1
     card = next(c for c in _Recorder.calls if c["path"].endswith("loyalty.card/create"))
     card_body = cast(dict[str, Any], card["body"])
     assert card_body["vals_list"][0]["partner_id"] == 9
@@ -226,11 +240,13 @@ def test_coupon_creation_is_idempotent_by_code(server: HTTPServer) -> None:
         "date_to": "2026-11-12",
         "active": True,
         "reward_ids": [41],
+        "currency_id": [1, "USD"],
     }
     reward = {
         "reward_type": "discount",
         "discount_mode": "percent",
         "discount": 10,
+        "discount_max_amount": 5.75,
         "discount_applicability": "order",
         "required_points": 1,
     }
@@ -239,9 +255,7 @@ def test_coupon_creation_is_idempotent_by_code(server: HTTPServer) -> None:
         "/json/2/loyalty.program/search_read": [[program]],
         "/json/2/loyalty.reward/search_read": [[reward]],
     }
-    coupon = _client(server).create_coupon(
-        code="RET-ABC", percent=Decimal("10"), partner_id=9, expires=date(2026, 11, 12)
-    )
+    coupon = _client(server).create_coupon(**TERMS)
     assert (coupon.program_id, coupon.card_id) == (31, 5)
     assert not any(c["path"].endswith("/create") for c in _Recorder.calls)
 
@@ -261,9 +275,7 @@ def test_existing_coupon_with_mismatched_terms_is_refused(server: HTTPServer) ->
         ]
     }
     with pytest.raises(OdooApiError, match="approved terms"):
-        _client(server).create_coupon(
-            code="RET-ABC", percent=Decimal("10"), partner_id=9, expires=date(2026, 11, 12)
-        )
+        _client(server).create_coupon(**TERMS)
     assert len(_Recorder.calls) == 1
 
 
@@ -275,6 +287,7 @@ def test_partial_coupon_program_is_reused_only_when_terms_match(server: HTTPServ
         "date_to": "2026-11-12",
         "active": True,
         "reward_ids": [41],
+        "currency_id": [1, "USD"],
     }
     card = {
         "id": 32,
@@ -289,6 +302,7 @@ def test_partial_coupon_program_is_reused_only_when_terms_match(server: HTTPServ
         "reward_type": "discount",
         "discount_mode": "percent",
         "discount": 10,
+        "discount_max_amount": 5.75,
         "discount_applicability": "order",
         "required_points": 1,
     }
@@ -298,11 +312,110 @@ def test_partial_coupon_program_is_reused_only_when_terms_match(server: HTTPServ
         "/json/2/loyalty.card/create": [[32]],
         "/json/2/loyalty.reward/search_read": [[reward], [reward]],
     }
-    coupon = _client(server).create_coupon(
-        code="RET-ABC", percent=Decimal("10"), partner_id=9, expires=date(2026, 11, 12)
-    )
+    coupon = _client(server).create_coupon(**TERMS)
     assert (coupon.program_id, coupon.card_id) == (31, 32)
     assert not any(c["path"].endswith("loyalty.program/create") for c in _Recorder.calls)
+
+
+@pytest.mark.parametrize(
+    ("reward_change", "program_change"),
+    [
+        ({"discount_max_amount": 0.0}, {}),  # Odoo reads 0 as "no maximum"
+        ({"discount_max_amount": 5.76}, {}),
+        ({"discount_max_amount": None}, {}),
+        ({}, {"currency_id": [2, "EUR"]}),
+    ],
+)
+def test_coupon_with_another_maximum_is_refused(
+    server: HTTPServer, reward_change: dict[str, Any], program_change: dict[str, Any]
+) -> None:
+    """OA-8: a reused program must hold the approved maximum, in the currency of the cart."""
+    program = {
+        "id": 31,
+        "program_type": "coupons",
+        "trigger": "with_code",
+        "date_to": "2026-11-12",
+        "active": True,
+        "reward_ids": [41],
+        "currency_id": [1, "USD"],
+        **program_change,
+    }
+    reward = {
+        "reward_type": "discount",
+        "discount_mode": "percent",
+        "discount": 10,
+        "discount_max_amount": 5.75,
+        "discount_applicability": "order",
+        "required_points": 1,
+        **reward_change,
+    }
+    _Recorder.replies = {
+        "/json/2/loyalty.card/search_read": [],
+        "/json/2/loyalty.program/search_read": [program],
+        "/json/2/loyalty.reward/search_read": [reward],
+    }
+    with pytest.raises(OdooApiError):
+        _client(server).create_coupon(**TERMS)
+    assert not any(c["path"].endswith("/create") for c in _Recorder.calls)
+
+
+@pytest.mark.parametrize("maximum", ["0", "-1", "0.001", "5.755", "NaN", "Infinity"])
+def test_coupon_without_a_real_maximum_is_never_created(server: HTTPServer, maximum: str) -> None:
+    with pytest.raises(OdooApiError, match="maximum"):
+        _client(server).create_coupon(**{**TERMS, "max_amount": Decimal(maximum)})
+    assert _Recorder.calls == []
+
+
+@pytest.mark.parametrize(
+    ("approved", "eligible", "untaxed", "total", "maximum"),
+    [
+        ("5", "100", "100", "100", "5.00"),  # no tax
+        ("5", "100", "100", "115", "5.75"),  # prices without tax
+        ("5.75", "115", "100", "115", "5.75"),  # prices with tax
+        ("5", "100", "110", "126.50", "5.75"),  # with delivery
+        ("5", "100", "10100", "11615", "5.75"),  # the order grew after the approval
+        ("5", "100", "10100", "10100", "5.00"),
+    ],
+)
+def test_coupon_maximum_is_the_approved_amount_with_tax(
+    approved: str, eligible: str, untaxed: str, total: str, maximum: str
+) -> None:
+    order = OrderAmounts(1, "USD", Decimal(untaxed), Decimal(total))
+    assert coupon_maximum(Decimal(approved), Decimal(eligible), order) == Decimal(maximum)
+
+
+@pytest.mark.parametrize(
+    ("approved", "untaxed", "total"),
+    [("0", "100", "100"), ("5", "0", "0"), ("5", "100", "90"), ("5", "NaN", "100")],
+)
+def test_coupon_maximum_refuses_strange_amounts(approved: str, untaxed: str, total: str) -> None:
+    order = OrderAmounts(1, "USD", Decimal(untaxed), Decimal(total))
+    with pytest.raises(OdooApiError, match="cannot be computed"):
+        coupon_maximum(Decimal(approved), Decimal(100), order)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"state": "sale"}, {"partner_id": [10, "Other"]}, {"amount_total": None}],
+)
+def test_order_amounts_need_the_open_cart_of_the_customer(
+    server: HTTPServer, change: dict[str, Any]
+) -> None:
+    row = {
+        "id": 7,
+        "partner_id": [9, "Synthetic"],
+        "state": "draft",
+        "currency_id": [1, "USD"],
+        "amount_untaxed": 100.0,
+        "amount_total": 115.0,
+    }
+    _Recorder.replies = {"/json/2/sale.order/search_read": [row]}
+    assert _client(server).order_amounts(7, partner_id=9) == OrderAmounts(
+        1, "USD", Decimal(100), Decimal(115)
+    )
+    _Recorder.replies = {"/json/2/sale.order/search_read": [{**row, **change}]}
+    with pytest.raises(OdooApiError):
+        _client(server).order_amounts(7, partner_id=9)
 
 
 def test_coupon_code_uses_stable_run_identity() -> None:
