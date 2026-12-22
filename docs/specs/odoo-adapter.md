@@ -33,6 +33,7 @@ and create an activity and a coupon in Odoo, without ever writing to the Odoo da
 | OA-5 | Activity and coupon are created through JSON-2 with the bearer key; errors never contain the key. | `test_activity_uses_json2_with_bearer_key`, `test_http_error_does_not_leak_key` (live: `test_activity_and_coupon_created_through_json2`) |
 | OA-6 | A sequential repeat reuses a code only if its customer and reward terms match. This does not establish exactly-once creation under concurrency or ambiguous failure; #67 must hold uncertainty. | `test_coupon_creation_is_idempotent_by_code`, `test_existing_coupon_with_mismatched_terms_is_refused` |
 | OA-7 | A non-local Odoo URL is refused. | `test_settings_reject_non_local_hosts` |
+| OA-8 | Each coupon stores a maximum: the amount that the gate approved, with the tax share of the goods (without delivery), in the currency of the order. Odoo returns the same maximum and currency on every create and reuse, or the coupon is refused. Zero is never sent. | `test_coupon_maximum_is_the_approved_amount_with_tax`, `test_coupon_with_another_maximum_is_refused`, `test_coupon_without_a_real_maximum_is_never_created`, `test_order_amounts_need_the_open_cart_of_the_customer` (live: `test_activity_and_coupon_created_through_json2`) |
 
 ## Key behaviors
 
@@ -44,6 +45,9 @@ and create an activity and a coupon in Odoo, without ever writing to the Odoo da
 - `cart_to_proposal_inputs` gives the gate `eligible_total` and the unit cost total.
 - `JsonTwoClient.create_activity` and `create_coupon` write to Odoo; `OdooCouponCreator`
   plugs into `GatedExecutor` (#56), which re-checks the gate first.
+- `coupon_maximum` computes the maximum from the approved amount and the tax share of the goods lines.
+  Odoo counts the maximum with tax (F-042), so a taxed cart still gets the full percent that
+  the message states. A coupon made before this rule has no maximum and is not reused.
 - Odoo 19 cannot delete a `loyalty.card` through JSON-2, so cleanup archives the
   program and card (F-042).
 
@@ -53,7 +57,10 @@ and create an activity and a coupon in Odoo, without ever writing to the Odoo da
   runbook installs them on the local instance.
 - Odoo evaluates the age with `date_order`; so does the scan. A cart edited later keeps its age.
 - One company is assumed for cost lookup (the order's company).
-- Coupon redemption in the shop is not tested here (later issues).
+- The tax share is read when the coupon is made. A customer who then moves the order to an address without tax can get at most this share more than the reserved amount.
+- A currency without decimals can round the maximum in Odoo. The read-back then differs and the coupon is refused.
+- Coupon redemption was measured once on a throwaway Odoo 19 (F-042); no automatic test redeems one.
+- A cart line whose product has no category is not read (`JOIN product_category`), so the cart total of the gate is then too low.
 - The search and the program/card creations are separate requests. A crash or
   timeout can leave a partial result, and concurrent searches can both see no
   card. The existing code does not verify that a matching card has the intended
