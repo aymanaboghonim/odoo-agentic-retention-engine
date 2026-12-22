@@ -12,3 +12,8 @@ output "billing_role_arn" {
   description = "Set as the AWS_BILLING_ROLE_ARN secret of the GitHub billing environment (#130)."
   value       = aws_iam_role.billing.arn
 }
+
+output "session_role_arn" {
+  description = "Set as the AWS_SESSION_ROLE_ARN secret of the GitHub aws-session environment (#251)."
+  value       = aws_iam_role.session.arn
+}

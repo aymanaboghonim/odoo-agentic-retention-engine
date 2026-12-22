@@ -803,6 +803,7 @@ def test_exec_rejects_other_commands_and_secret_env() -> None:
         "scripts.ingest_policies",
         "scripts.telemetry_check",
         "engine.reconcile_cli",
+        "scripts.erp_session_carts",  # #251, ADR-0042
     }  # the allowlist changes only by review (#97)
     stopped = FakeAccount()
     stopped.instances["i-0live"] = "stopped"
@@ -822,6 +823,29 @@ def test_ci_accepts_only_the_oidc_deploy_role(monkeypatch: pytest.MonkeyPatch) -
     deploy = FakeAccount()
     deploy.arn = f"arn:aws:sts::{ACCOUNT}:assumed-role/aorte-mvp-gha-deploy/GitHubActions"
     assert main(["status"], runner=deploy) == 0
+    deploy.arn = f"arn:aws:sts::{ACCOUNT}:assumed-role/aorte-mvp-gha-session/GitHubActions"
+    assert main(["status"], runner=deploy) == 0
+    deploy.arn = f"arn:aws:sts::{ACCOUNT}:assumed-role/aorte-mvp-gha-billing/GitHubActions"
+    assert main(["status"], runner=deploy) == 1
+
+
+def test_session_shutdown_reads_only_the_instance() -> None:
+    """ADR-0042: the session role cannot read the billable inventory."""
+    fake = FakeAccount()
+    assert main(["shutdown", "--apply", "--no-inventory"], runner=fake) == 0
+    assert fake.instances["i-0live"] == "stopped"
+    assert {tuple(call[1:3]) for call in fake.calls} == {
+        ("sts", "get-caller-identity"),
+        ("ec2", "describe-instances"),
+        ("ec2", "stop-instances"),
+    }
+
+
+def test_github_roles_belong_to_the_bootstrap_root() -> None:
+    fake = FakeAccount()
+    fake.roles = {f"aorte-mvp-gha-{name}": [] for name in ("deploy", "billing", "session")}
+    items = [i for i in aws_mvp.inventory(aws_mvp.Aws(apply=False, runner=fake))]
+    assert {i.scope for i in items if i.kind == "iam-role"} == {"bootstrap"}
 
 
 def test_long_s3_copies_get_a_long_timeout(monkeypatch: pytest.MonkeyPatch) -> None:

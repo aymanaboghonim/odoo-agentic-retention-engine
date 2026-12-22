@@ -76,3 +76,42 @@ def test_only_a_loopback_url(url: str, tmp_path: Path) -> None:
     key.write_text("x", encoding="utf-8")
     with pytest.raises(ValueError, match="loopback"):
         carts.main(["--url", url, "--api-key-file", str(key)])
+
+
+def test_a_session_gets_its_own_customers() -> None:
+    odoo = FakeOdoo()
+    first = carts.run(odoo, confirmed_synthetic=True, keys=carts.session_keys("abc"))
+    second = carts.run(odoo, confirmed_synthetic=True, keys=carts.session_keys("abd"))
+    assert set(first) == {"abc-one", "abc-two"}
+    lines = [v["order_line"][0][2] for m, v in odoo.creates if m == "sale.order"]  # type: ignore[index]
+    assert [item["product_uom_qty"] for item in lines] == [1, 2, 1, 2]
+    assert not set(first.values()) & set(second.values())
+    for bad in ("", "abc1", "a b", "ABC", "a" * 31):
+        with pytest.raises(ValueError, match="lowercase"):
+            carts.session_keys(bad)
+
+
+def test_in_container_refuses_another_odoo(monkeypatch: pytest.MonkeyPatch) -> None:
+    args = ["--in-container", "--session", "abc", "--confirmed-synthetic"]
+    monkeypatch.delenv("FULL_STACK_SYNTHETIC_ISOLATED", raising=False)
+    with pytest.raises(ValueError, match="FULL_STACK_SYNTHETIC_ISOLATED"):
+        carts.main(args)
+    monkeypatch.setenv("FULL_STACK_SYNTHETIC_ISOLATED", "YES")
+    monkeypatch.setenv("ODOO_URL", "http://127.0.0.1:8069")
+    monkeypatch.setenv("ODOO_DB_NAME", "odoo")
+    monkeypatch.setenv("ODOO_API_KEY", "x")
+    monkeypatch.setenv("ODOO_READONLY_DATABASE_URL", "postgresql://odoo_ro:x@odoo-db:5432/odoo")
+    with pytest.raises(ValueError, match="own Odoo"):
+        carts.main(args)
+
+
+def test_consent_needs_the_container_and_a_confirmation(tmp_path: Path) -> None:
+    key = tmp_path / "key"
+    key.write_text("x", encoding="utf-8")
+    for args in (
+        ["--api-key-file", str(key), "--session", "abc", "--confirmed-synthetic"],
+        ["--in-container", "--session", "abc"],
+        ["--in-container", "--confirmed-synthetic"],
+    ):
+        with pytest.raises(ValueError, match="--consent needs"):
+            carts.main([*args, "--consent", "grant"])

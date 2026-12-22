@@ -29,6 +29,6 @@ The providers also differ. They recommend different prompt layouts and take diff
 ## Consequences
 
 - To release a model: add its row, run `llm-eval.yml` with its profile, merge the passing report, then add its name to `released`.
-- Claude Haiku has two rows and is **not released**. In the first comparison (`#252`) each Haiku setup failed at least one gate on the held-out set.
+- Claude Haiku has two rows and is **not released**. The first comparison (`#252`) used its own runner, so it is not a release report.
 - A change to the JSON file alone does not start `llm-eval.yml`. If it changes a released row, the deploy gate blocks until that profile has a new report.
 - Changing `LLM_PROFILE` on AWS still needs the setting and the provider's key in Terraform. That is not added until a second profile is released.

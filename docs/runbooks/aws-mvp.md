@@ -9,6 +9,31 @@ Issue #96 (part B of #88). Design: [ADR-0019](../adr/0019-aws-ecs-on-ec2-cloud-r
 - `--apply` on the ops scripts and `--confirm` on `tf_safe.sh` are for the owner, or for the agent after the owner approved that exact plan id.
 - `<= USD 13/month` is a target, not a cap. Budget alerts lag hours behind spend (`F-053`); the nightly stop and the cleanup are the real limits.
 
+## Session from GitHub Actions (#251)
+
+Design: [ADR-0042](../adr/0042-aws-session-from-github-actions.md). Setup, once (**owner**):
+
+1. In the repository settings, create the environment `aws-session`: required reviewer = the owner, "Prevent self-review" off, deployment branches = `main` only.
+2. Apply the bootstrap root (step 1 of the deployment below, with a new SSO login). The plan must add one role, `aorte-mvp-gha-session`, with its policy, and one output.
+3. Add two environment secrets. `gh` reads each value from the pipe, so it does not show on the screen:
+
+   ```bash
+   export AWS_PROFILE=aws-mvp
+   terraform -chdir=deploy/terraform/bootstrap output -raw session_role_arn | gh secret set AWS_SESSION_ROLE_ARN --env aws-session
+   terraform -chdir=deploy/terraform/mvp output -raw cloudfront_url | gh secret set AWS_MVP_URL --env aws-session
+   ```
+
+Each session: *Actions → AWS session → Run workflow*, choose the flow, then approve the run.
+
+| Flow | What it does | Model cost |
+| :-- | :-- | :-- |
+| `smoke` | start, SM-1 to SM-6 without SM-4, stop | none |
+| `propose` | also two synthetic carts, a scan, and one worker pass that proposes | yes, at most USD 0.50 a day |
+| `execute` | also one worker pass that sends what the gate allows, to Mailpit; 10:00 to 19:00 Riyadh time only | same |
+| `stop` | only stops the host | none |
+
+The deployed engine image must include #251, so run *Deploy AWS MVP* first. That deploy needs the Terraform change of #220 (`WORKER_RUNS`). If a run is lost, start the `stop` flow; the nightly stop is the last backstop.
+
 ## SSO session (12 hours)
 
 When a command fails with `SSO session expired`, the agent runs:
@@ -172,7 +197,7 @@ Owner decisions (2026-11-17): the model comes through the S3 backups bucket; cha
 
     `exec` refuses `--env` names that end in `_KEY`, `_TOKEN`, `_PASSWORD`, `_SECRET`, or `_PEPPER`; secrets come only from SSM through the task definition.
 
-    A cart whose message went out gets no other run (PR-8), so a later session needs new carts. `scripts/erp_session_carts.py` creates two synthetic customers with one cart each through a port forward to Odoo (18069). It writes nothing without `--confirmed-synthetic`, and refuses an Odoo without our fixtures. Then grant consent per customer with `privacy_cli consent grant`, and revoke it at the end:
+    A cart whose message went out gets no other run (PR-8), so a later session needs new carts. The session workflow creates its own. `scripts/erp_session_carts.py` creates two synthetic customers with one cart each through a port forward to Odoo (18069). It writes nothing without `--confirmed-synthetic`, and refuses an Odoo without our fixtures. Then grant consent per customer with `privacy_cli consent grant`, and revoke it at the end:
 
     ```bash
     aws ssm start-session --target <instance-id> --document-name AWS-StartPortForwardingSession --parameters portNumber=18069,localPortNumber=18069

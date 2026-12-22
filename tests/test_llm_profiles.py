@@ -36,7 +36,7 @@ HAIKU = get_profile("claude-haiku-low")
 
 
 def test_only_luna_is_released_and_it_is_the_default() -> None:
-    assert RELEASED == {"luna-low"}  # Haiku failed G3 on the held-out set (#252)
+    assert RELEASED == {"luna-low"}  # Haiku has no release report yet (#252)
     for env in ({}, {"LLM_PROFILE": ""}, {"LLM_PROFILE": " luna-low "}):
         assert profile_from_env(env) is DEFAULT_PROFILE
     assert (DEFAULT_PROFILE.provider, DEFAULT_PROFILE.model) == ("openai", "gpt-6-luna")

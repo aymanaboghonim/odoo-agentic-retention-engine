@@ -128,3 +128,17 @@ def test_sm6_runs_the_telemetry_check_in_the_operator_container(
     assert seen == [["python", "-m", "scripts.telemetry_check", "--environment", "aws-mvp"]]
     monkeypatch.setattr(smoke, "cmd_exec", lambda aws, args: 1)
     assert smoke.sm6_telemetry(apply).status == "fail"  # type: ignore[arg-type]
+
+
+def test_without_rbac_accepts_only_a_missing_sign_in(
+    tmp_path: Path, web: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    passed = lambda check: lambda *args: smoke.Check(check, "", "pass", "")  # noqa: E731
+    monkeypatch.setattr(smoke, "sm3_origin_guard", passed("SM-3"))
+    monkeypatch.setattr(smoke, "sm5_odoo", passed("SM-5"))
+    monkeypatch.setattr(smoke, "sm6_telemetry", passed("SM-6"))
+    args = ["--base-url", "https://d1.cloudfront.net", "--out", str(tmp_path / "r")]
+    assert smoke.main(args, runner=fake_aws()) == 1
+    assert smoke.main([*args, "--without-rbac"], runner=fake_aws()) == 0
+    monkeypatch.setattr(smoke, "sm5_odoo", lambda *args: smoke.Check("SM-5", "", "not-run", ""))
+    assert smoke.main([*args, "--without-rbac"], runner=fake_aws()) == 1
