@@ -1,0 +1,108 @@
+name: AWS session
+
+# Manual only (#251, ADR-0042). Starts the stopped MVP host, runs the chosen checks, and always
+# stops the host again. Runs in the protected `aws-session` environment: the owner approves each
+# run, and only `main` can use it. No stored AWS keys (OIDC, F-068). It never runs Terraform and
+# never deploys an image. The nightly stop (INF-6) is the backstop if the runner is lost.
+
+on:
+  workflow_dispatch:
+    inputs:
+      flow:
+        description: "smoke: health checks. propose: the worker also proposes (model cost). execute: it also sends to Mailpit. stop: only stop the host."
+        required: true
+        default: smoke
+        type: choice
+        options: [smoke, propose, execute, stop]
+
+permissions:
+  contents: read
+
+# Shared with deploy-aws.yml: a session never overlaps a rollout.
+concurrency:
+  group: deploy-aws-mvp
+  cancel-in-progress: false
+
+jobs:
+  session:
+    name: Start, check, stop
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: aws-session
+    # Above the sum of the step limits, so a slow step never takes the stop step's time.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: us-east-1
+      FLOW: ${{ inputs.flow }}
+    steps:
+      # First step, before anything prints (#142): the repository is public.
+      - name: Mask the AWS account ID and the site address
+        env:
+          ROLE_ARN: ${{ secrets.AWS_SESSION_ROLE_ARN }}
+          SITE_URL: ${{ secrets.AWS_MVP_URL }}
+        run: |
+          acct=$(printf '%s' "$ROLE_ARN" | cut -d: -f5)
+          case "$acct" in
+            [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+            *) echo "AWS_SESSION_ROLE_ARN secret is missing or not an IAM role ARN" >&2; exit 1 ;;
+          esac
+          echo "::add-mask::$acct"
+          case "$SITE_URL" in
+            https://*.cloudfront.net) echo "::add-mask::${SITE_URL#https://}" ;;
+            *) echo "AWS_MVP_URL secret must be the cloudfront_url output" >&2; exit 1 ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@61cb8a9741eeb8a550a1b8544337180c0fc8476b
+        with:
+          version: 0.13.5
+          python-version: "3.14"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install the locked tools
+        run: uv sync --locked --no-default-groups --group engine
+      - name: Check the contact hours
+        if: inputs.flow != 'stop'
+        run: uv run --no-sync python -m scripts.aws_session check --flow "$FLOW"
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd
+        with:
+          role-to-assume: ${{ secrets.AWS_SESSION_ROLE_ARN }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+      - name: Mask the instance ID
+        run: |
+          ids=$(aws ec2 describe-instances --filters Name=tag:Project,Values=aorte-mvp \
+            --query 'Reservations[].Instances[].InstanceId' --output text)
+          for id in $ids; do echo "::add-mask::$id"; done
+      - name: Start the host
+        if: inputs.flow != 'stop'
+        timeout-minutes: 30
+        env:
+          SITE_URL: ${{ secrets.AWS_MVP_URL }}
+        run: uv run --no-sync python -m scripts.aws_mvp start --apply --url "$SITE_URL/api"
+      - name: Run the checks
+        if: inputs.flow != 'stop'
+        timeout-minutes: 50
+        env:
+          AWS_MVP_URL: ${{ secrets.AWS_MVP_URL }}
+        run: |
+          # The run ID as letters: a unique name without a long number.
+          session=$(printf '%s' "$GITHUB_RUN_ID" | tr '0-9' 'a-j')
+          uv run --no-sync python -m scripts.aws_session run --flow "$FLOW" --session "$session"
+      # The first credentials last one hour; a long session needs new ones to stop the host.
+      - name: Renew the AWS credentials
+        if: always()
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd
+        with:
+          role-to-assume: ${{ secrets.AWS_SESSION_ROLE_ARN }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+      - name: Stop the host
+        if: always()
+        timeout-minutes: 15
+        run: uv run --no-sync python -m scripts.aws_mvp shutdown --apply --no-inventory

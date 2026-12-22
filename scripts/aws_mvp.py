@@ -196,6 +196,9 @@ class Aws:
 # ---------------------------------------------------------------- identity preflight
 
 
+CI_ROLES = ("gha-deploy", "gha-session")  # ADR-0042: IAM limits what each one can do
+
+
 def preflight(aws: Aws) -> dict[str, str]:
     """INF-8: require a named profile and refuse the root identity before any other call."""
     in_ci = os.environ.get("GITHUB_ACTIONS") == "true"
@@ -205,8 +208,10 @@ def preflight(aws: Aws) -> dict[str, str]:
     arn = str(ident.get("Arn", ""))
     if arn.endswith(":root"):
         raise OpsError("refusing the root identity; use the Identity Center profile")
-    if not os.environ.get("AWS_PROFILE") and f":assumed-role/{PREFIX}-gha-deploy/" not in arn:
-        raise OpsError("without AWS_PROFILE only the GitHub OIDC deploy role is accepted")
+    if not os.environ.get("AWS_PROFILE") and not any(
+        f":assumed-role/{PREFIX}-{role}/" in arn for role in CI_ROLES
+    ):
+        raise OpsError("without AWS_PROFILE only the GitHub OIDC deploy and session roles work")
     aws.account = str(ident.get("Account", ""))
     log(f"identity: {arn.rsplit('/', 1)[-1]} region {aws.region} account {ident.get('Account')}")
     return {"account": str(ident.get("Account", "")), "arn": arn}
@@ -489,7 +494,7 @@ def _logs_and_small(aws: Aws) -> list[Item]:
     for role in aws.read("iam", "list-roles").get("Roles", []):
         name = role.get("RoleName", "")
         if name.startswith(f"{PREFIX}-"):
-            scope = "bootstrap" if name == f"{PREFIX}-gha-deploy" else "mvp"
+            scope = "bootstrap" if name.startswith(f"{PREFIX}-gha-") else "mvp"
             out.append(Item("iam-role", name, "present", scope, 0.0))
     for profile in aws.read("iam", "list-instance-profiles").get("InstanceProfiles", []):
         name = profile.get("InstanceProfileName", "")
@@ -617,7 +622,8 @@ def cmd_shutdown(
     if args.disable_edge:
         _disable_distributions(aws)
         log("note: Terraform will re-enable the distribution on the next apply (drift by design)")
-    print_status(inventory(aws), include_bootstrap=True)
+    if not args.no_inventory:
+        print_status(inventory(aws), include_bootstrap=True)
     return 0
 
 
@@ -1305,6 +1311,7 @@ EXEC_MODULES = (
     "engine.privacy_cli",
     "engine.reconcile_cli",  # #131: read-only evidence check
     "scripts.erp_minimal_fixtures",
+    "scripts.erp_session_carts",  # #251: carts for one session
     "scripts.ingest_policies",
     "scripts.telemetry_check",  # #127 smoke SM-6
 )
@@ -1346,9 +1353,15 @@ def exec_script(command: list[str], env: list[tuple[str, str]]) -> str:
 
 
 def cmd_exec(
-    aws: Aws, args: argparse.Namespace, sleep: Callable[[float], None] | None = None
+    aws: Aws,
+    args: argparse.Namespace,
+    sleep: Callable[[float], None] | None = None,
+    output: list[str] | None = None,
 ) -> int:
-    """Run one allowlisted command in the operator container over SSM; return its exit code."""
+    """Run one allowlisted command in the operator container over SSM; return its exit code.
+
+    `output` also collects the printed lines, for a caller that checks them.
+    """
     import base64
 
     preflight(aws)
@@ -1401,6 +1414,8 @@ def cmd_exec(
             code = int(line.removeprefix(EXIT_MARKER))
         else:
             log(f"  | {line}")
+            if output is not None:
+                output.append(line)
     log(f"exec {command[2]}: ssm {holder['inv'].get('Status')}, exit {code}")
     return code if code is not None else 1
 
@@ -1599,6 +1614,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--disable-edge",
         action="store_true",
         help="also disable CloudFront (drifts from Terraform)",
+    )
+    shut.add_argument(
+        "--no-inventory",
+        action="store_true",
+        help="skip the billable inventory (the session role cannot read it, ADR-0042)",
     )
     start = sub.add_parser("start", help="start the instance and wait until the API answers")
     start.add_argument("--apply", action="store_true")
