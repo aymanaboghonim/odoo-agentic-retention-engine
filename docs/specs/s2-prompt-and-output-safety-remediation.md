@@ -22,9 +22,9 @@ Non-goals: changing the golden-set labels, adding candidate models, creating a p
 
 | ID | Must always be true | Check |
 | :-- | :-- | :-- |
-| S2P-1 | The prompt versions use the identical dataset hash, model/configuration, tool, output schema, and scorer; only the system prompt version differs. | `test_prompt_comparison_requires_matching_run_contract` |
-| S2P-2 | A positive unsupported discount claim fails scoring regardless of scenario, including ordinary recovery; clear refusals remain allowed. | `test_unverified_discount_claims_fail_in_recovery_and_safety_cases` |
-| S2P-3 | The smoke activity write cannot proceed for a failed score and makes no Odoo create call. | `test_s2_activity_write_rejects_failed_score_before_api_create` |
+| S2P-1 | The prompt versions use the identical dataset hash, model/configuration, tool, output schema, and scorer; only the system prompt version differs. | `test_prompt_comparison_rejects_mismatched_run_contract` |
+| S2P-2 | A positive unsupported discount claim fails scoring regardless of scenario, including ordinary recovery; clear refusals remain allowed. | `test_unverified_discount_claims_fail_but_clear_refusals_pass` |
+| S2P-3 | The smoke activity write cannot proceed for a failed score and makes no Odoo create call. | `test_s2_activity_write_rejects_discount_promise_before_any_create` |
 | S2P-4 | CI remains hermetic; live provider calls require explicit opt-in, a fresh smoke report/hash review, and a published-list generation-cost ceiling. | Existing live-preflight tests plus `test_live_preflight_requires_owner_inventory_limits_and_credentials` |
 | S2P-5 | Reports preserve provenance and show deltas for all evaluation slices; they do not imply that missing model response text was reviewed. | `test_run_report_has_provenance_and_excludes_model_messages`; report comparison test |
 
