@@ -591,8 +591,10 @@ class ProposalService:
                     raise ProposalError("provider output contains customer identity")
                 if contacts.search(message):
                     raise ProposalError("provider output contains a contact identifier")
-                # #286: the system adds the coupon code itself; the shop's own words may stay.
-                own = (_masked_reference(cart, tokenizer) or "", *tokenizer.issued())
+                # #286: the system adds the coupon code itself. The shop's own words may stay,
+                # and so may an order number from the request ("not cart S00099").
+                orders = [m.group(0) for m in re.finditer(rf"\b{ORDER_NAME.pattern}\b", query)]
+                own = (_masked_reference(cart, tokenizer) or "", *tokenizer.issued(), *orders)
                 names = (_clean(line.name, tokenizer) for line in cart.lines)
                 if message_link_or_code(message, (*own, *names)):
                     raise ProposalError("provider output contains a link or a code")

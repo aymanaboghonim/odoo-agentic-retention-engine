@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -307,6 +308,25 @@ def test_decimal_percent_is_read_as_one_figure(message: str, percent: str, allow
         ("لديك خصم بقيمة 20 دولار.", "5", False),
         ("Your lamp is half price today.", "0", False),
         ("السلة بنصف السعر اليوم.", "0", False),
+        ("لديك خصم بقيمة 10% على سلتك.", "10", True),
+        ("لديك خصم قدره ١٥٪ على سلتك.", "15", True),
+        ("لديك خصم بمقدار 10.5 بالمئة.", "10.5", True),
+        ("The chair costs $129.95 with a 5% discount.", "5", True),
+        ("Save 5% on your $129.95 chair.", "5", True),
+        ("سعر الكرسي 129.95 دولار مع خصم 5%.", "5", True),
+        ("لديك خصم 20 ريال على سلتك.", "5", False),
+        ("You have a discount of $50.", "5", False),
+        ("Save $50 today.", "5", False),
+        ("You get 50％ off.", "5", False),
+        ("You get 50 pct off.", "5", False),
+        ("لديك خصم ٥٠ فى المائه.", "5", False),
+        ("السلة بنص السعر اليوم.", "5", False),
+        ("Get it at half the price.", "5", False),
+        ("You get fifty off.", "5", False),
+        ("Your cart is free today.", "0", False),
+        ("I can't confirm or promise you that a further discount is available.", "0", True),
+        ("لا أستطيع أن أؤكد لك في هذه المحادثة أنه تم تطبيق الخصم.", "0", True),
+        ("Not a joke: we applied a discount.", "0", False),
         # A negation counts only near the claim, and only as a whole word.
         ("Don't worry we applied a discount.", "0", False),
         ("سلامتك تهمنا وقد تم تطبيق الخصم.", "0", False),
@@ -335,6 +355,16 @@ def test_a_negation_never_hides_a_figure(message: str, percent: str, allowed: bo
         ("Order S00042 holds one Lamp X200 for {{PII_NAME_1}}.", False),
         ("The Cedar Work Chair is in cart s2-cart-002.", False),
         ("The coupon code is added below.", False),
+        ("Visit evil-shop.ru today.", True),
+        ("Visit evil.ai or Shop.Com.", True),
+        ("زوروا متجر.com اليوم.", True),
+        ("Use save20 at checkout.", True),
+        ("كود الخصم: WELCOME", True),
+        ("رمز الخصم هو WELCOME", True),
+        ("Use code “WELCOME” today.", True),
+        ("استخدمSAVE٢٠ الآن.", True),
+        ("Your lamp x200 (black) is waiting.", False),
+        ("Your total is USD129.95. Open until 10PM, 500ML each.", False),
         ("Your chair is waiting.You can finish the order.", False),
         ("سلتك جاهزة بسعر 129.95 USD.", False),
     ],
@@ -343,6 +373,18 @@ def test_model_text_has_no_link_and_no_code(message: str, refused: bool) -> None
     """SG-17 (#286): the shop's own words may stay; a link or a code from the model may not."""
     own = ("S00042", "Lamp X200", "{{PII_NAME_1}}")
     assert message_link_or_code(message, own) is refused
+
+
+@pytest.mark.parametrize("part", ["code ", " ", "1", "1,", "A-", "a.", "خصم ", "no a ", "%", "ا"])
+def test_message_checks_stay_fast(part: str) -> None:
+    """A model answer has up to 4,000 characters; a slow pattern would stop the worker."""
+    filler = (part * 4000)[:3990]
+    for text in (filler + ".", "code" + filler + ".", "خصم بقيمة " + filler):
+        started = time.perf_counter()
+        message_discount_problem(text, Decimal(5))
+        message_discount_problem(text, Decimal(0))
+        message_link_or_code(text, ("Lamp X200",))
+        assert time.perf_counter() - started < 1
 
 
 class FakeCoupons:
