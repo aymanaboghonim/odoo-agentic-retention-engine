@@ -36,7 +36,7 @@ from opentelemetry.trace import SpanKind
 
 SERVICE = "aorte-agent-o11y-spike"
 AGENT = "aorte-proposal"
-MODEL = "gpt-6-luna"  # the engine's model name (proposal_provider.MODEL); never called here
+MODEL = "gpt-6-luna"  # the model of the `luna-low` profile; never called here
 # Keys that would carry message text; the probe must never set them (data rule, ADR-0029).
 CONTENT_KEYS = frozenset(
     {

@@ -33,13 +33,16 @@ from engine.proposal_provider import (
 ROOT = Path(__file__).resolve().parents[1]
 DOCUMENT = json.loads(PROFILES_PATH.read_text(encoding="utf-8"))
 HAIKU = get_profile("claude-haiku-low")
+LUNA = get_profile("luna-low")
 
 
-def test_only_luna_is_released_and_it_is_the_default() -> None:
-    assert RELEASED == {"luna-low"}  # Haiku has no release report yet (#252)
-    for env in ({}, {"LLM_PROFILE": ""}, {"LLM_PROFILE": " luna-low "}):
-        assert profile_from_env(env) is DEFAULT_PROFILE
-    assert (DEFAULT_PROFILE.provider, DEFAULT_PROFILE.model) == ("openai", "gpt-6-luna")
+def test_haiku_is_the_default_and_luna_the_released_backup() -> None:
+    assert RELEASED == {"claude-haiku-low", "luna-low"}  # ADR-0044
+    for env in ({}, {"LLM_PROFILE": ""}, {"LLM_PROFILE": " claude-haiku-low "}):
+        assert profile_from_env(env) is DEFAULT_PROFILE is HAIKU
+    assert (HAIKU.provider, HAIKU.model) == ("anthropic", "claude-haiku-5-5")
+    assert profile_from_env({"LLM_PROFILE": "luna-low"}) is LUNA
+    assert (LUNA.provider, LUNA.model) == ("openai", "gpt-6-luna")
 
 
 def test_the_runtime_refuses_unknown_and_unreleased_profiles() -> None:
@@ -69,9 +72,9 @@ def test_a_bad_row_stops_startup() -> None:
     with pytest.raises(ValueError, match="unknown prompt"):
         load_profiles(broken(prompt="other"))
     with pytest.raises(ValueError, match="does not exist"):
-        load_profiles({**DOCUMENT, "released": ["luna-low", "other"]})
+        load_profiles({**DOCUMENT, "released": [*DOCUMENT["released"], "other"]})
     with pytest.raises(ValueError, match="must be released"):
-        load_profiles({**DOCUMENT, "default": "claude-haiku-low"})
+        load_profiles({**DOCUMENT, "default": "claude-haiku-medium"})
 
 
 def test_settings_take_the_price_from_the_profile() -> None:
@@ -82,17 +85,17 @@ def test_settings_take_the_price_from_the_profile() -> None:
         "PROPOSAL_OUTPUT_TOKEN_LIMIT": "8192",
     }
     assert ProposalSettings.from_env(env).rate.provenance == DEFAULT_PROFILE.rate_source
-    settings = ProposalSettings.from_env(env, profile=HAIKU)  # evaluations only
-    assert settings.profile is HAIKU and settings.rate.provenance.startswith("F-116")
+    settings = ProposalSettings.from_env(env, profile=LUNA)  # evaluations only
+    assert settings.profile is LUNA and settings.rate.provenance.startswith("F-005")
     # A rate below the profile's price would under-reserve the budget.
-    dearer = replace(HAIKU, output_usd_per_million=Decimal("1"))
+    dearer = replace(LUNA, output_usd_per_million=Decimal("1"))
     with pytest.raises(ValueError, match="conservatively cover"):
         replace(settings, profile=dearer)
 
 
 def test_the_factory_builds_the_profile_adapter_with_its_own_key() -> None:
     env = {"OPENAI_API_KEY": "openai-key", "ANTHROPIC_API_KEY": "anthropic-key"}
-    luna, haiku = make_client(DEFAULT_PROFILE, env), make_client(HAIKU, env)
+    luna, haiku = make_client(LUNA, env), make_client(HAIKU, env)
     assert isinstance(luna, OpenAIClient) and luna._key == "openai-key"
     assert isinstance(haiku, AnthropicClient) and haiku._key == "anthropic-key"
     with pytest.raises(ValueError, match="key"):
@@ -103,7 +106,7 @@ def test_the_factory_builds_the_profile_adapter_with_its_own_key() -> None:
 
 def test_the_luna_request_did_not_change() -> None:
     """The digest was taken from the adapter before profiles existed (main at eeeff39)."""
-    body = OpenAIClient("fake")._body({"request": "hello", "language": "en"})
+    body = OpenAIClient("fake", LUNA)._body({"request": "hello", "language": "en"})
     canonical = json.dumps(body, sort_keys=True, ensure_ascii=False).encode()
     assert (
         hashlib.sha256(canonical).hexdigest()

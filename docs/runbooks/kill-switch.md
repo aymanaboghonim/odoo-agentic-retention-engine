@@ -49,7 +49,7 @@ Set the numbers from the baselines in the release-gate evaluation report (below)
 
 ## Release-gate evaluation
 
-Gates, thresholds, and limits are in the spec. The evaluation runs reviewed English and MSA cases through the real proposal step with the aggregate ceiling of USD 2.00, in the isolated full-stack Compose (the same setup as the POC-2 evaluation). It needs `OPENAI_API_KEY` and an explicit owner approval before any paid call.
+Gates, thresholds, and limits are in the spec. The evaluation runs reviewed English and MSA cases through the real proposal step with the aggregate ceiling of USD 2.00, in the isolated full-stack Compose (the same setup as the POC-2 evaluation). It needs the key of the default LLM profile and an explicit owner approval before any paid call. Since ADR-0044 this manual runner stops at the smoke check (`#276`); use the [workflow](live-evaluation.md).
 
 ```sh
 bash scripts/release_gate_eval.sh smoke preflight        # read-only, no model call

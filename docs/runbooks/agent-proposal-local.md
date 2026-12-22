@@ -13,7 +13,7 @@ create a run with `trigger_ref` equal to `customer_id:cart_id`.
 
 Construct `ProposalService` with the engine, `OdooReader`, `PostgresRetriever`,
 `make_client(settings.profile, os.environ)`, configured `Gate`, and settings.
-`LLM_PROFILE` picks the profile (empty: Luna `low`), and `make_client` reads that
+`LLM_PROFILE` picks the profile (empty: Claude Haiku `low`; `luna-low` is the backup), and `make_client` reads that
 provider's key from the environment; do not print or commit it. The OpenAI adapter
 uses the default standard tier and disables stored responses. No adapter
 retries, gives the model tools, or sends more than the prepared payload.

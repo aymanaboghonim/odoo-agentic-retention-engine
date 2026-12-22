@@ -77,8 +77,8 @@ def test_eval_fingerprint_is_stable_and_covers_behavior_files(tmp_path: Path) ->
 
 def test_each_llm_profile_has_its_own_fingerprint() -> None:
     """ADR-0043: a report covers one profile; any change to that profile's row needs a new one."""
-    low, medium = get_profile("claude-haiku-low"), get_profile("claude-haiku-medium")
-    assert len({fingerprint(), fingerprint(profile=low), fingerprint(profile=medium)}) == 3
+    luna, medium = get_profile("luna-low"), get_profile("claude-haiku-medium")
+    assert len({fingerprint(), fingerprint(profile=luna), fingerprint(profile=medium)}) == 3
     for change in (
         {"model": "other"},
         {"effort": "high"},

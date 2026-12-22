@@ -19,6 +19,7 @@ Project: an agentic AI layer on top of Odoo (abandoned carts, retention). Read [
 - The LLM never decides money. Discount limits are enforced in code and tested.
 - Long-running or side-effecting commands follow the project-wide preflight, progress, failure, and report rules in `docs/process.md`; do not launch the full operation before its documented preflight.
 - Plan mode does not edit repo files. Edits, commits, and PRs happen only after the plan is approved.
+- After a failure, use the `incident-review` skill before calling it fixed. The register `docs/pitfalls.md` is public: no secrets, identifiers, addresses, names, or open security weaknesses.
 - Do not invent facts or results. Say "unknown" and add it to the open questions.
 - Docs are in English, simple words, technical terms kept as they are. Arabic only for customer-facing UI and messages, test data and optional summaries.
 
@@ -39,6 +40,7 @@ Skills live in `.claude/skills/`. Invoke the one that matches the task with the 
 - `rag-eval`: retrieval corpus, labels, benchmark, and report rules.
 - `local-test-db`: throwaway PostgreSQL for `pytest` and `make ci`.
 - `architecture-diagrams`: C4 levels, notation, and the check of every arrow against code or Terraform.
+- `incident-review`: root cause after a failure, a guard for the whole class, and a public-safe row in the pitfalls register.
 - `observability`: PII-safe spans, metrics, and logs; allowlist, naming, caps, and export checks.
 
 More skills (Odoo adapter, infra and deploy, release) are added when the first issue needs them. Claude Code reads this file through `CLAUDE.md`; path-scoped rules are in `.claude/rules/`.
