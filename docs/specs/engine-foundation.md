@@ -27,6 +27,7 @@ Odoo access, the HTTP API and the worker trigger (later issues).
 | FD-1 | Missing or invalid configuration stops startup; no default database is invented. | `test_missing_config_fails_closed` |
 | FD-2 | Two writers cannot both move a run from the same state (compare-and-set). | `test_stale_transition_is_rejected` |
 | FD-3 | A repeated trigger with the same idempotency key returns the existing run (base for AS-6). | `test_repeated_trigger_returns_same_run` |
+| FD-4 | No database call waits forever: every connection opened in `src/engine/` has a connect, lock and statement limit (#255). | `test_slow_query_ends_with_an_error`, `test_lock_wait_ends_with_an_error`, `test_odoo_reader_has_the_limits`, `test_every_connection_uses_the_limits` |
 
 ## Key behaviors
 
@@ -35,6 +36,11 @@ Odoo access, the HTTP API and the worker trigger (later issues).
 - Schema is created only by Alembic migrations in `src/engine/migrations/`.
 - Config comes from `ENGINE_DATABASE_URL`; `postgresql://` is accepted and mapped
   to the psycopg driver.
+- Time limits (FD-4) are in `db_limits` in `src/engine/config.py`: 10 s to connect, 10 s to wait for
+  a lock, 30 s per statement. A migration gets 10 minutes per statement. `connect_timeout` or
+  `options` in the database URL wins. A call over its limit raises an error and is not retried inside the
+  call. In the worker's propose and send passes only that run fails (WE-9); anywhere else the worker
+  exits with the error, and on AWS its restart policy starts it again.
 - DB tests use `TEST_DATABASE_URL`. GitHub Actions provides a Postgres service
   container and sets `REQUIRE_DB_TESTS=1`, so missing DB fails there. Locally
   they skip with a notice when the variable is not set (see the

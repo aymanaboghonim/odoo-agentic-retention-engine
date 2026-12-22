@@ -12,8 +12,10 @@ from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
+from engine.config import db_limits
 from engine.coupon_code import coupon_code_for_run
 from engine.policy import GateApproval, OfferProposal
 
@@ -243,7 +245,8 @@ class OdooReader:
         self._url = database_url
 
     def _connect(self) -> psycopg.Connection[dict[str, Any]]:
-        conn = psycopg.connect(self._url, row_factory=dict_row)
+        limits = db_limits(conninfo_to_dict(self._url))
+        conn = psycopg.connect(self._url, row_factory=dict_row, **limits)
         conn.read_only = True
         return conn
 
