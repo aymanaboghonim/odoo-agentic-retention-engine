@@ -94,6 +94,10 @@ This standard applies across all project phases and domains. It covers benchmark
 - **Choose execution mode with evidence.** Prefer sequential execution for isolated per-request measurements. When parallel execution is plausible, compare controlled runs using the same inputs and measurement settings; record elapsed time, resource impact, and ranking/measurement reliability. If parallelism would invalidate the objective or is not relevant, document why and the limits of that conclusion. A smoke check is not a performance comparison.
 - **Inventory existing commands.** When adding or applying this standard, identify existing long-running commands. Fix relevant gaps in scope and create follow-up issues for unrelated gaps rather than expanding the current change.
 
+## Recurring mistakes
+
+After a failure, the fix is not the end: find the class of mistake and add a guard for it ([pitfalls.md](pitfalls.md), `incident-review` skill). The register is public. It names kinds of mistakes that are already fixed, never a secret, an identifier, a person or an open weakness. Open weaknesses use the private route in [SECURITY.md](../SECURITY.md).
+
 ## Decisions
 
 - Architecture decisions are ADRs in `docs/adr/`. An ADR is never edited after acceptance. A new ADR supersedes it.
