@@ -64,7 +64,7 @@ identity_preflight() {
   if ! arn=$(aws sts get-caller-identity --query Arn --output text 2>&1); then
     case $arn in
       *Token*expired* | *SSO* | *sso* | *expired*)
-        fail "SSO session expired: run 'aws sso login --profile $AWS_PROFILE' (the owner approves in the browser)"
+        fail "SSO session expired: run 'aws sso login --profile $AWS_PROFILE --use-device-code' (the owner approves in the browser)"
         ;;
     esac
     fail "cannot read caller identity: $arn"
