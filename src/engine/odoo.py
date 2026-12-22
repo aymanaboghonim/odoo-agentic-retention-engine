@@ -5,7 +5,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
@@ -17,7 +17,7 @@ from psycopg.rows import dict_row
 
 from engine.config import db_limits
 from engine.coupon_code import coupon_code_for_run
-from engine.policy import GateApproval, OfferProposal
+from engine.policy import CENT, GateApproval, OfferProposal
 
 DEFAULT_ALLOWED_HOSTS = ("127.0.0.1", "localhost", "::1", "odoo")
 DEFAULT_COUPON_DAYS = 7
@@ -386,6 +386,17 @@ def cart_snapshot(cart: AbandonedCart) -> dict[str, Any]:
     return cast(dict[str, Any], json.loads(json.dumps(snapshot, default=str)))
 
 
+_PROGRAM_FIELDS = [
+    "id",
+    "program_type",
+    "trigger",
+    "date_to",
+    "active",
+    "reward_ids",
+    "currency_id",
+]
+
+
 class JsonTwoClient:
     """Writes to Odoo only through the supported JSON-2 API."""
 
@@ -453,10 +464,22 @@ class JsonTwoClient:
         self.call("mail.activity", "unlink", {"ids": [activity_id]})
 
     def create_coupon(
-        self, *, code: str, percent: Decimal, partner_id: int, expires: date
+        self,
+        *,
+        code: str,
+        percent: Decimal,
+        max_amount: Decimal,
+        currency_id: int,
+        partner_id: int,
+        expires: date,
     ) -> CouponRef:
-        if not code or not percent.is_finite() or not Decimal(0) < percent <= Decimal(15):
+        # The limit is a setting that the gate enforces (ADR-0040), so there is no second one here.
+        if not code or not percent.is_finite() or not Decimal(0) < percent < Decimal(100):
             raise OdooApiError("Coupon code or discount terms are invalid")
+        # Odoo reads 0 as "no maximum" (F-042), so 0 is never sent.
+        if not max_amount.is_finite() or max_amount < CENT or max_amount % CENT:
+            raise OdooApiError("Coupon maximum amount is invalid")
+        terms = CouponTerms(percent, max_amount, currency_id, expires)
         existing = self.call(
             "loyalty.card",
             "search_read",
@@ -485,9 +508,8 @@ class JsonTwoClient:
                 card,
                 program_id=program_id,
                 code=code,
-                percent=percent,
+                terms=terms,
                 partner_id=partner_id,
-                expires=expires,
             )
             card_id = card.get("id")
             if type(card_id) is not int:
@@ -500,7 +522,7 @@ class JsonTwoClient:
             "search_read",
             {
                 "domain": [["name", "=", program_name]],
-                "fields": ["id", "program_type", "trigger", "date_to", "active", "reward_ids"],
+                "fields": _PROGRAM_FIELDS,
                 "context": {"active_test": False},
                 "limit": 2,
             },
@@ -517,7 +539,7 @@ class JsonTwoClient:
             if type(existing_program_id) is not int:
                 raise OdooApiError("Existing coupon program has no valid ID")
             program_id = existing_program_id
-            self._verify_program(program, percent=percent, expires=expires)
+            self._verify_program(program, terms)
         else:
             program_id = self._create(
                 "loyalty.program",
@@ -526,6 +548,7 @@ class JsonTwoClient:
                     "program_type": "coupons",
                     "applies_on": "current",
                     "trigger": "with_code",
+                    "currency_id": currency_id,
                     "date_to": expires.isoformat(),
                     "reward_ids": [
                         [
@@ -535,6 +558,7 @@ class JsonTwoClient:
                                 "reward_type": "discount",
                                 "discount_mode": "percent",
                                 "discount": float(percent),
+                                "discount_max_amount": float(max_amount),
                                 "discount_applicability": "order",
                                 "required_points": 1,
                             },
@@ -579,9 +603,8 @@ class JsonTwoClient:
             created_cards[0],
             program_id=program_id,
             code=code,
-            percent=percent,
+            terms=terms,
             partner_id=partner_id,
-            expires=expires,
         )
         return CouponRef(program_id=program_id, code=code, card_id=card_id)
 
@@ -591,16 +614,15 @@ class JsonTwoClient:
         *,
         program_id: int,
         code: str,
-        percent: Decimal,
+        terms: CouponTerms,
         partner_id: int,
-        expires: date,
     ) -> None:
         if (
             card.get("code") != code
             or self._relation_id(card.get("partner_id"), "coupon owner") != partner_id
             or self._relation_id(card.get("program_id"), "coupon program") != program_id
             or card.get("points") != 1
-            or card.get("expiration_date") != expires.isoformat()
+            or card.get("expiration_date") != terms.expires.isoformat()
             or card.get("active") is not True
         ):
             raise OdooApiError("Coupon card does not match the approved terms")
@@ -609,7 +631,7 @@ class JsonTwoClient:
             "search_read",
             {
                 "domain": [["id", "=", program_id]],
-                "fields": ["id", "program_type", "trigger", "date_to", "active", "reward_ids"],
+                "fields": _PROGRAM_FIELDS,
                 "context": {"active_test": False},
                 "limit": 1,
             },
@@ -620,13 +642,14 @@ class JsonTwoClient:
             or not isinstance(programs[0], dict)
         ):
             raise OdooApiError("Coupon program could not be confirmed")
-        self._verify_program(programs[0], percent=percent, expires=expires)
+        self._verify_program(programs[0], terms)
 
-    def _verify_program(self, program: dict[str, Any], *, percent: Decimal, expires: date) -> None:
+    def _verify_program(self, program: dict[str, Any], terms: CouponTerms) -> None:
         if (
             program.get("program_type") != "coupons"
             or program.get("trigger") != "with_code"
-            or program.get("date_to") != expires.isoformat()
+            or program.get("date_to") != terms.expires.isoformat()
+            or self._relation_id(program.get("currency_id"), "coupon currency") != terms.currency_id
             or program.get("active") is not True
         ):
             raise OdooApiError("Coupon program does not match the approved terms")
@@ -646,6 +669,7 @@ class JsonTwoClient:
                     "reward_type",
                     "discount_mode",
                     "discount",
+                    "discount_max_amount",
                     "discount_applicability",
                     "required_points",
                 ],
@@ -657,16 +681,61 @@ class JsonTwoClient:
         reward = rewards[0]
         try:
             actual_percent = Decimal(str(reward.get("discount")))
+            actual_maximum = Decimal(str(reward.get("discount_max_amount")))
         except ValueError, ArithmeticError:
             raise OdooApiError("Coupon reward has invalid discount terms") from None
         if (
             reward.get("reward_type") != "discount"
             or reward.get("discount_mode") != "percent"
-            or actual_percent != percent
+            or actual_percent != terms.percent
+            or actual_maximum != terms.max_amount
             or reward.get("discount_applicability") != "order"
             or reward.get("required_points") != 1
         ):
             raise OdooApiError("Coupon reward does not match the approved terms")
+
+    def order_amounts(self, order_id: int, *, partner_id: int) -> OrderAmounts:
+        """The goods of an open cart of this customer, before and with tax, without delivery."""
+        rows = self.call(
+            "sale.order",
+            "search_read",
+            {
+                "domain": [["id", "=", order_id]],
+                "fields": ["partner_id", "state", "currency_id"],
+                "limit": 1,
+            },
+        )
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+            raise OdooApiError("The cart of the coupon could not be read")
+        row = rows[0]
+        if (
+            row.get("state") != "draft"
+            or self._relation_id(row.get("partner_id"), "cart owner") != partner_id
+        ):
+            raise OdooApiError("The cart of the coupon is not an open cart of this customer")
+        currency = row.get("currency_id")
+        currency_id = self._relation_id(currency, "cart currency")
+        lines = self.call(
+            "sale.order.line",
+            "search_read",
+            {
+                "domain": [
+                    ["order_id", "=", order_id],
+                    ["display_type", "=", False],
+                    ["is_delivery", "=", False],
+                ],
+                "fields": ["price_subtotal", "price_total"],
+            },
+        )
+        if not isinstance(lines, list) or not all(isinstance(line, dict) for line in lines):
+            raise OdooApiError("The cart lines of the coupon could not be read")
+        try:
+            untaxed = sum((Decimal(str(x.get("price_subtotal"))) for x in lines), Decimal(0))
+            total = sum((Decimal(str(x.get("price_total"))) for x in lines), Decimal(0))
+        except ArithmeticError:
+            raise OdooApiError("The cart of the coupon has invalid totals") from None
+        name = currency[1] if isinstance(currency, list) and len(currency) > 1 else None
+        return OrderAmounts(currency_id, str(name), untaxed, total)
 
     @staticmethod
     def _relation_id(value: object, label: str) -> int:
@@ -681,6 +750,40 @@ class JsonTwoClient:
         )
         if coupon.card_id is not None:
             self.call("loyalty.card", "write", {"ids": [coupon.card_id], "vals": {"active": False}})
+
+
+@dataclass(frozen=True)
+class CouponTerms:
+    """What Odoo must store for one approved offer; read back after every create or reuse."""
+
+    percent: Decimal
+    max_amount: Decimal
+    currency_id: int
+    expires: date
+
+
+@dataclass(frozen=True)
+class OrderAmounts:
+    currency_id: int
+    currency: str
+    untaxed: Decimal
+    total: Decimal
+
+
+def coupon_maximum(approved: Decimal, eligible_total: Decimal, order: OrderAmounts) -> Decimal:
+    """The approved amount as Odoo counts it: with tax (F-042).
+
+    The gate approves an amount of the cart's list prices. When these exclude tax, the maximum
+    grows by the tax share of the goods, or a taxed cart would get less than the stated percent.
+    When they include tax, `untaxed` is below `eligible_total` and nothing is added.
+    More goods after the approval do not raise the maximum: only the tax share counts.
+    """
+    values = (approved, eligible_total, order.untaxed, order.total)
+    if not all(value.is_finite() and value > 0 for value in values) or order.total < order.untaxed:
+        raise OdooApiError("The coupon maximum cannot be computed from the cart")
+    base = max(order.untaxed, min(eligible_total, order.total))
+    maximum = approved * order.total / base
+    return maximum.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
 @dataclass(frozen=True)
@@ -704,10 +807,16 @@ class OdooCouponCreator:
         if expires is None or expires <= datetime.now(UTC).date():
             raise OdooApiError("Cannot create a coupon without a future expiry date.")
         code = coupon_code_for_run(approval.run_id)
+        partner_id = int(proposal.customer_id)
+        order = self._client.order_amounts(int(proposal.cart_id), partner_id=partner_id)
+        if order.currency != proposal.currency:
+            raise OdooApiError("The cart currency is not the approved one")
         coupon = self._client.create_coupon(
             code=code,
             percent=proposal.proposed_discount_percent,
-            partner_id=int(proposal.customer_id),
+            max_amount=coupon_maximum(approval.discount_amount, proposal.eligible_total, order),
+            currency_id=order.currency_id,
+            partner_id=partner_id,
             expires=expires,
         )
         return coupon.code

@@ -16,6 +16,7 @@ from engine.odoo import (
     OdooReader,
     OdooSettings,
     cart_to_proposal_inputs,
+    coupon_maximum,
 )
 from engine.policy import Gate, GateConfig, OfferProposal
 
@@ -154,6 +155,7 @@ def test_activity_and_coupon_created_through_json2(world: dict[str, Any]) -> Non
         eligible_total=total,
         eligible_unit_cost_total=cost if cost is not None else Decimal(0),
         proposed_discount_percent=Decimal("5"),
+        coupon_expires=date.today() + timedelta(days=7),
     )
     gate = Gate(
         GateConfig.from_env(
@@ -182,6 +184,21 @@ def test_activity_and_coupon_created_through_json2(world: dict[str, Any]) -> Non
     )
     assert cards[0]["partner_id"][0] == world["partner_id"]
     assert cards[0]["points"] == 1
+    # OA-8: the reward holds the approved amount, with the tax of the cart.
+    rewards = cast(
+        list[dict[str, Any]],
+        client.call(
+            "loyalty.reward",
+            "search_read",
+            {
+                "domain": [["program_id", "=", cards[0]["program_id"][0]]],
+                "fields": ["discount_max_amount"],
+            },
+        ),
+    )
+    order = client.order_amounts(cart.order_id, partner_id=cart.partner_id)
+    maximum = Decimal(str(rewards[0]["discount_max_amount"]))
+    assert maximum == coupon_maximum(approval.discount_amount, total, order) > 0
     from engine.odoo import CouponRef
 
     world["coupon"] = CouponRef(
