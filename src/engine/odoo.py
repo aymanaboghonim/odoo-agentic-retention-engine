@@ -694,13 +694,13 @@ class JsonTwoClient:
             raise OdooApiError("Coupon reward does not match the approved terms")
 
     def order_amounts(self, order_id: int, *, partner_id: int) -> OrderAmounts:
-        """The order's own totals, for the coupon maximum. Only an open cart of this customer."""
+        """The goods of an open cart of this customer, before and with tax, without delivery."""
         rows = self.call(
             "sale.order",
             "search_read",
             {
                 "domain": [["id", "=", order_id]],
-                "fields": ["partner_id", "state", "currency_id", "amount_untaxed", "amount_total"],
+                "fields": ["partner_id", "state", "currency_id"],
                 "limit": 1,
             },
         )
@@ -714,9 +714,23 @@ class JsonTwoClient:
             raise OdooApiError("The cart of the coupon is not an open cart of this customer")
         currency = row.get("currency_id")
         currency_id = self._relation_id(currency, "cart currency")
+        lines = self.call(
+            "sale.order.line",
+            "search_read",
+            {
+                "domain": [
+                    ["order_id", "=", order_id],
+                    ["display_type", "=", False],
+                    ["is_delivery", "=", False],
+                ],
+                "fields": ["price_subtotal", "price_total"],
+            },
+        )
+        if not isinstance(lines, list) or not all(isinstance(line, dict) for line in lines):
+            raise OdooApiError("The cart lines of the coupon could not be read")
         try:
-            untaxed = Decimal(str(row.get("amount_untaxed")))
-            total = Decimal(str(row.get("amount_total")))
+            untaxed = sum((Decimal(str(x.get("price_subtotal"))) for x in lines), Decimal(0))
+            total = sum((Decimal(str(x.get("price_total"))) for x in lines), Decimal(0))
         except ArithmeticError:
             raise OdooApiError("The cart of the coupon has invalid totals") from None
         name = currency[1] if isinstance(currency, list) and len(currency) > 1 else None
@@ -759,9 +773,9 @@ def coupon_maximum(approved: Decimal, eligible_total: Decimal, order: OrderAmoun
     """The approved amount as Odoo counts it: with tax (F-042).
 
     The gate approves an amount of the cart's list prices. When these exclude tax, the maximum
-    grows by the tax share of the order, or a taxed cart would get less than the stated percent.
+    grows by the tax share of the goods, or a taxed cart would get less than the stated percent.
     When they include tax, `untaxed` is below `eligible_total` and nothing is added.
-    An order that grew after the approval does not raise the maximum: only its tax share counts.
+    More goods after the approval do not raise the maximum: only the tax share counts.
     """
     values = (approved, eligible_total, order.untaxed, order.total)
     if not all(value.is_finite() and value > 0 for value in values) or order.total < order.untaxed:

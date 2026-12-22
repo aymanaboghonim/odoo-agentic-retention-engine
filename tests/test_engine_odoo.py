@@ -372,7 +372,6 @@ def test_coupon_without_a_real_maximum_is_never_created(server: HTTPServer, maxi
         ("5", "100", "100", "100", "5.00"),  # no tax
         ("5", "100", "100", "115", "5.75"),  # prices without tax
         ("5.75", "115", "100", "115", "5.75"),  # prices with tax
-        ("5", "100", "110", "126.50", "5.75"),  # with delivery
         ("5", "100", "10100", "11615", "5.75"),  # the order grew after the approval
         ("5", "100", "10100", "10100", "5.00"),
     ],
@@ -396,7 +395,7 @@ def test_coupon_maximum_refuses_strange_amounts(approved: str, untaxed: str, tot
 
 @pytest.mark.parametrize(
     "change",
-    [{"state": "sale"}, {"partner_id": [10, "Other"]}, {"amount_total": None}],
+    [{"state": "sale"}, {"partner_id": [10, "Other"]}, {"price_total": None}],
 )
 def test_order_amounts_need_the_open_cart_of_the_customer(
     server: HTTPServer, change: dict[str, Any]
@@ -406,14 +405,24 @@ def test_order_amounts_need_the_open_cart_of_the_customer(
         "partner_id": [9, "Synthetic"],
         "state": "draft",
         "currency_id": [1, "USD"],
-        "amount_untaxed": 100.0,
-        "amount_total": 115.0,
     }
-    _Recorder.replies = {"/json/2/sale.order/search_read": [row]}
+    lines = [
+        {"price_subtotal": 60.0, "price_total": 69.0},
+        {"price_subtotal": 40.0, "price_total": 46.0},
+    ]
+    orders, goods = "/json/2/sale.order/search_read", "/json/2/sale.order.line/search_read"
+    _Recorder.replies = {orders: [row], goods: lines}
     assert _client(server).order_amounts(7, partner_id=9) == OrderAmounts(
         1, "USD", Decimal(100), Decimal(115)
     )
-    _Recorder.replies = {"/json/2/sale.order/search_read": [{**row, **change}]}
+    # A delivery line would add tax that the discount does not cover.
+    body = cast(dict[str, Any], _Recorder.calls[-1]["body"])
+    assert ["is_delivery", "=", False] in body["domain"]
+    price = change.pop("price_total", 46.0)
+    _Recorder.replies = {
+        orders: [{**row, **change}],
+        goods: [lines[0], {**lines[1], "price_total": price}],
+    }
     with pytest.raises(OdooApiError):
         _client(server).order_amounts(7, partner_id=9)
 
