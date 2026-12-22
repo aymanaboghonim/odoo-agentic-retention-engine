@@ -30,7 +30,7 @@ from engine.gate_ledger import PostgresGateLedger
 from engine.odoo import JsonTwoClient, OdooCouponCreator, OdooReader, OdooSettings
 from engine.policy import Gate, GateConfig
 from engine.proposal import ProposalService, ProposalSettings
-from engine.proposal_provider import OpenAIClient
+from engine.proposal_provider import make_client
 from engine.retrieval import (
     MODEL_FILES,
     MODEL_ID,
@@ -332,7 +332,7 @@ def main(argv: list[str] | None = None) -> int:
             validate_live_e2e_proposal_settings(settings)
             gate_config = GateConfig.from_env(os.environ)
             validate_live_e2e_gate(gate_config)
-            OpenAIClient(os.environ.get("OPENAI_API_KEY", ""))
+            make_client(settings.profile, os.environ)
             with engine.connect() as conn:
                 languages = set(
                     conn.execute(
@@ -403,7 +403,7 @@ def main(argv: list[str] | None = None) -> int:
             validate_live_e2e_proposal_settings(settings)
             gate_config = GateConfig.from_env(os.environ)
             validate_live_e2e_gate(gate_config)
-            provider = OpenAIClient(os.environ.get("OPENAI_API_KEY", ""))
+            provider = make_client(settings.profile, os.environ)
             partner_id, order_id = validate_scanned_run(
                 engine, reader, run_id=args.run_id, instance_id=worker.instance_id
             )
@@ -417,6 +417,7 @@ def main(argv: list[str] | None = None) -> int:
                 provider,
                 Gate(gate_config, PostgresGateLedger(engine)),
                 settings,
+                actor="poc3-live-e2e",
             )
             with progress("live-e2e-proposal"):
                 service.generate(

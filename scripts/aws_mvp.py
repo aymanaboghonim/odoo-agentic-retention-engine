@@ -166,7 +166,9 @@ class Aws:
                 s in err for s in ("Token has expired", "SSO session", "sso login", "ExpiredToken")
             ):
                 profile = os.environ.get("AWS_PROFILE", "<profile>")
-                raise OpsError(f"SSO session expired: run 'aws sso login --profile {profile}'")
+                raise OpsError(
+                    f"SSO session expired: run 'aws sso login --profile {profile} --use-device-code'"
+                )
             raise OpsError(
                 f"aws {' '.join(args[:2])} failed: {err.splitlines()[-1] if err else result.returncode}"
             )

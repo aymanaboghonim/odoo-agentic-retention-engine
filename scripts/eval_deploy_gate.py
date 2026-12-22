@@ -1,8 +1,10 @@
 """Fingerprint deploy gate (#157, ADR-0031 decision 4, spec EVW-3 and EVW-4).
 
 Runs in `deploy-aws.yml` before the deploy job, on the checked-out commit. It finds the live
-evaluation report (`evals/release/results/eval-*/report.json`) whose fingerprint equals the
-commit's. Deploys only run from `main`, so a report in the tree is a merged report.
+evaluation report (`evals/release/results/eval-*/report.json`) of every released LLM profile
+(ADR-0043), because a setting can pick any of them. A report counts when its fingerprint equals
+the commit's for that profile. Deploys only run from `main`, so a report in the tree is a merged
+report.
 
 - No matching report, or G1..G3 failing: blocked.
 - G4/G5 failing: a warning; the deploy goes on only with a non-empty override reason, which is
@@ -19,10 +21,12 @@ import json
 import os
 import re
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from engine.proposal_provider import PROFILES, RELEASED, LLMProfile
 from scripts.eval_fingerprint import ROOT, fingerprint, fingerprint_inputs
 
 RESULTS = Path("evals") / "release" / "results"
@@ -85,20 +89,21 @@ def _gates(report: dict[str, Any]) -> tuple[bool, bool]:
     )
 
 
-def decide(root: Path, override_reason: str) -> Decision:
-    digest = fingerprint(root)
+def decide_profile(root: Path, override_reason: str, llm: LLMProfile) -> Decision:
+    digest = fingerprint(root, llm)
     decision = Decision(blocked=True, fingerprint=digest)
-    reports = matching_reports(root, digest, fingerprint_inputs(root))
+    reports = matching_reports(root, digest, fingerprint_inputs(root, llm))
     if not reports:
         decision.lines.append(
             f"BLOCKED: no merged live evaluation report for fingerprint `{digest}`. "
-            "Run llm-eval.yml on main, approve it, and merge its report PR."
+            f"Run llm-eval.yml on main for profile `{llm.name}`, approve it, and merge its "
+            "report PR."
         )
         return decision
     name, report = reports[-1]
     decision.report = name
     safety, quality = _gates(report)
-    decision.lines.append(f"Report: `{name}` (fingerprint `{digest}`).")
+    decision.lines.append(f"Report for `{llm.name}`: `{name}` (fingerprint `{digest}`).")
     if not safety:
         decision.lines.append("BLOCKED: a safety gate (G1..G3) failed in the matching report.")
         return decision
@@ -117,6 +122,24 @@ def decide(root: Path, override_reason: str) -> Decision:
         decision.lines.append("PASS: G1..G5 pass in the matching report.")
     decision.blocked = False
     return decision
+
+
+def decide(
+    root: Path, override_reason: str, released: Sequence[LLMProfile] | None = None
+) -> Decision:
+    """Blocked unless every released profile passes; nothing released also blocks."""
+    if released is None:
+        released = [PROFILES[name] for name in sorted(RELEASED)]
+    decisions = [decide_profile(root, override_reason, llm) for llm in released]
+    if not decisions:
+        return Decision(True, "", lines=["BLOCKED: no released LLM profile."])
+    shown = next((item for item in decisions if item.blocked), decisions[0])
+    return Decision(
+        blocked=any(item.blocked for item in decisions),
+        fingerprint=shown.fingerprint,
+        report=shown.report,
+        lines=[line for item in decisions for line in item.lines],
+    )
 
 
 def main() -> int:

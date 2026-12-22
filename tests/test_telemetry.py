@@ -312,7 +312,9 @@ class Run:
             None,
             self.mode == "erp",
         )
-        ProposalService(self.db, self.reader, Policies(), Provider(), self.gate, settings).generate(
+        ProposalService(
+            self.db, self.reader, Policies(), Provider(), self.gate, settings, actor="test"
+        ).generate(
             self.run_id,
             customer_id=self.customer,
             cart_id=self.order,
@@ -952,8 +954,10 @@ def test_entry_points_prime_the_llm_series() -> None:
     root = Path(__file__).resolve().parents[1] / "src" / "engine"
     for module in ("full_stack_worker.py", "erp_cli.py"):
         text = (root / module).read_text(encoding="utf-8")
-        assert "telemetry.prime_llm(MODEL)" in text, module
-        assert text.index("configure_from_env(") < text.index("telemetry.prime_llm(MODEL)")
+        # The model of the configured profile, so the zeros match the calls (ADR-0043).
+        primed = re.search(r"telemetry\.prime_llm\(\s*profile_from_env\([\w.]+\)\.model", text)
+        assert primed, module
+        assert text.index("configure_from_env(") < primed.start()
 
 
 def test_disabled_telemetry_primes_nothing() -> None:

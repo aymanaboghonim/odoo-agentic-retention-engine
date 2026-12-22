@@ -44,7 +44,7 @@ from engine.odoo import AbandonedCart
 from engine.proposal import ProposalService, ProposalSettings
 from engine.runs import RunState
 from engine.runtime_state import RuntimeGuard, RuntimeSnapshot, RuntimeState
-from engine.worker_runs import WorkerRuns, WorkerRunSettings, language_of
+from engine.worker_runs import WORKER_ACTOR, WorkerRuns, WorkerRunSettings, language_of
 
 __all__ = ["customers", "db"]  # fixtures
 LADDER = '{"50": "12"}'  # 12% is above the auto-approve limit (10%)
@@ -129,6 +129,7 @@ class World:
             self.gate,
             current,
             runtime=self.guard(),
+            actor=WORKER_ACTOR,
         )
 
     def worker(self, page_size: int = 50, **changes: Any) -> WorkerRuns:
@@ -208,6 +209,8 @@ def test_propose_mode_never_sends(world: World) -> None:
     worker = world.worker(send=False)
     worker.run_pass(now())
     worker.run_pass(now())
+    _, *rest = world.repo.get_events(ctx.run_id)
+    assert {event.actor for event in rest} == {WORKER_ACTOR}
     assert world.state_of(ctx.run_id) is RunState.EVALUATING_POLICY
     assert world.recipients.sent == []
 

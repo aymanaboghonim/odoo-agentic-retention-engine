@@ -20,7 +20,14 @@ from engine.gate_ledger import InMemoryGateLedger
 from engine.odoo import OdooReader
 from engine.policy import Gate, GateConfig
 from engine.proposal import ProposalSettings
-from engine.proposal_provider import MODEL, SCHEMA, SYSTEM, VERSION, OpenAIClient
+from engine.proposal_provider import (
+    DEFAULT_PROFILE,
+    MODEL,
+    SCHEMA,
+    VERSION,
+    LLMProfile,
+    make_client,
+)
 from engine.retrieval import (
     MODEL_FILES,
     MODEL_ID,
@@ -54,11 +61,11 @@ def budget_totals(engine: Engine) -> tuple[Decimal, Decimal]:
     return reserved, actual
 
 
-def contract_digest(cases: tuple[RuntimeCase, ...]) -> str:
+def contract_digest(cases: tuple[RuntimeCase, ...], llm: LLMProfile = DEFAULT_PROFILE) -> str:
     data = {
-        "model": MODEL,
-        "version": VERSION,
-        "instructions": SYSTEM,
+        "model": llm.model,
+        "version": llm.prompt_version,
+        "instructions": llm.prompt.system,
         "schema": SCHEMA,
         "cases": [asdict(case) for case in cases],
     }
@@ -201,7 +208,7 @@ def main() -> None:
     dataset = load_dataset()
     selected = reviewed_cases(dataset, load_reviews(dataset))
     cases = selected[:1] if args.phase == "smoke" else selected
-    provider = OpenAIClient(os.environ.get("OPENAI_API_KEY", ""))
+    provider = make_client(settings.profile, os.environ)
     reader = OdooReader(worker.odoo_url)
     from huggingface_hub import snapshot_download  # type: ignore[import-not-found]
 
@@ -264,8 +271,8 @@ def main() -> None:
             "completed_at": datetime.now(UTC).isoformat(),
             "dataset_version": dataset.version,
             "dataset_sha256": dataset.sha256,
-            "model": MODEL,
-            "prompt_version": VERSION,
+            "model": settings.profile.model,
+            "prompt_version": settings.profile.prompt_version,
             "contract_sha256": contract_digest(selected),
             "review_id": REVIEW_ID,
             "input_token_limit": settings.input_tokens,

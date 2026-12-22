@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import re
 import shutil
+from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 
+from engine.proposal_provider import DEFAULT_PROFILE, get_profile
 from scripts.eval_fingerprint import (
     CLASSIFIED_GLOBS,
     COVERED,
@@ -47,7 +50,8 @@ def test_eval_fingerprint_is_stable_and_covers_behavior_files(tmp_path: Path) ->
 
     # The inputs name the model, the prompt version, and the evaluation token limits.
     inputs = fingerprint_inputs()
-    assert inputs["model"] and inputs["prompt_version"]
+    profile = inputs["profile"]
+    assert isinstance(profile, dict) and profile["model"] and profile["prompt_version"]
     assert (inputs["input_token_limit"], inputs["output_token_limit"]) == (4000, 8192)
     files = inputs["files"]
     assert isinstance(files, dict) and sorted(files) == sorted(COVERED)
@@ -65,7 +69,20 @@ def test_eval_fingerprint_is_stable_and_covers_behavior_files(tmp_path: Path) ->
     (tmp_path / "policies/extra.json").write_text("{}\n", encoding="utf-8")
     found = unclassified(tmp_path)
     assert "src/engine/new_behavior.py" in found and "policies/extra.json" in found
-    assert CLASSIFIED_GLOBS == ("src/engine/*.py", "policies/*")
+    assert CLASSIFIED_GLOBS == ("src/engine/*.py", "src/engine/*.json", "policies/*")
 
     # The workflow's push trigger lists exactly the covered files.
     assert sorted(workflow_paths()) == sorted(COVERED)
+
+
+def test_each_llm_profile_has_its_own_fingerprint() -> None:
+    """ADR-0043: a report covers one profile; any change to that profile's row needs a new one."""
+    low, medium = get_profile("claude-haiku-low"), get_profile("claude-haiku-medium")
+    assert len({fingerprint(), fingerprint(profile=low), fingerprint(profile=medium)}) == 3
+    for change in (
+        {"model": "other"},
+        {"effort": "high"},
+        {"timeout_seconds": 31},
+        {"input_usd_per_million": Decimal("0.2")},
+    ):
+        assert fingerprint(profile=replace(DEFAULT_PROFILE, **change)) != fingerprint()
