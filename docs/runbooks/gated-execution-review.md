@@ -13,7 +13,8 @@ set -a; . ./.env; set +a
 export ODOO_API_KEY="$DISPOSABLE_ODOO_API_KEY"
 ```
 
-For model proposals, load `OPENAI_API_KEY` from the owner's private local
+For model proposals, load the key of the LLM profile (`ANTHROPIC_API_KEY` for the default,
+`OPENAI_API_KEY` with `LLM_PROFILE=luna-low`) from the owner's private local
 provider environment in that terminal. Do not copy it into the workspace
 `.env`, print it, or commit it.
 
@@ -40,7 +41,7 @@ demo product is currently USD 750 with USD 500 unit cost, so four 15% synthetic
 discounts fit the daily budget. These values are not production defaults. The
 separate aggregate model-generation ceiling is USD 0.50.
 
-For live-model proposals, also set `OPENAI_API_KEY`,
+For live-model proposals, also set the LLM profile's key,
 `PROPOSAL_SYNTHETIC_ONLY=YES`, `PROPOSAL_BUDGET_USD`,
 `PROPOSAL_INPUT_TOKEN_LIMIT`, `PROPOSAL_OUTPUT_TOKEN_LIMIT`,
 `PROPOSAL_REVIEW_ID=poc2-67-live-review`, and

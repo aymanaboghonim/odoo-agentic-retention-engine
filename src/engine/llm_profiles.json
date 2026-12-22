@@ -1,6 +1,6 @@
 {
-  "default": "luna-low",
-  "released": ["luna-low"],
+  "default": "claude-haiku-low",
+  "released": ["claude-haiku-low", "luna-low"],
   "providers": {
     "openai": { "key_env": "OPENAI_API_KEY" },
     "anthropic": { "key_env": "ANTHROPIC_API_KEY" }

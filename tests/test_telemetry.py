@@ -59,7 +59,7 @@ from engine.policy import Gate, GateApproval, GateConfig, OfferProposal
 from engine.privacy import AllowlistGuard, PrivacyRepository, PrivacySettings, subject_hash
 from engine.proposal import ProposalService, ProposalSettings
 from engine.proposal_budget import Rate
-from engine.proposal_provider import ProviderResult
+from engine.proposal_provider import MODEL, ProviderResult
 from engine.reconcile import ReconcileSettings
 from engine.retrieval import SearchResult
 from engine.runs import RunState
@@ -697,7 +697,7 @@ def test_cost_metric_matches_budget_ledger(
         ).one()
     found = capture.metrics()
     ((labels, cost),) = found["aorte.llm.cost_usd"]
-    assert labels == {"gen_ai.request.model": "gpt-6-luna"}
+    assert labels == {"gen_ai.request.model": MODEL}
     assert cost == float(row.actual_usd)
     tokens = {point[0]["gen_ai.token.type"]: point[1] for point in found["aorte.llm.tokens"]}
     assert tokens == {"input": row.input_tokens, "output": row.output_tokens}

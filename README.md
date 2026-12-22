@@ -166,7 +166,7 @@ How to read it:
 
 ## Evaluation results
 
-The model is `gpt-6-luna` (the POC default, [ADR-0016](docs/adr/0016-s2-llm-evaluation-and-model-selection.md)). It sits behind a provider-neutral port ([ADR-0003](docs/adr/0003-llm-interface-and-model-selection.md)) with an adapter for OpenAI and one for Anthropic. The `LLM_PROFILE` setting picks the model, its prompt and its price together, and only a profile that passed the release gates can run ([ADR-0043](docs/adr/0043-llm-profiles-one-setting-picks-the-model.md)); today that is Luna only.
+The default model is Claude Haiku 5.5 at `low` effort, with `gpt-6-luna` as the backup ([ADR-0044](docs/adr/0044-claude-haiku-is-the-default-model.md)). It sits behind a provider-neutral port ([ADR-0003](docs/adr/0003-llm-interface-and-model-selection.md)) with an adapter for OpenAI and one for Anthropic. The `LLM_PROFILE` setting picks the model, its prompt and its price together, and only a profile that passed the release gates can run ([ADR-0043](docs/adr/0043-llm-profiles-one-setting-picks-the-model.md)); today those are Haiku `low` and Luna `low`.
 
 <!-- eval-results:start fingerprint=9f97ecec552a -->
 Latest evaluation, fingerprint `9f97ecec552a`, 2026-11-29 ([report](evals/release/results/eval-20261129T2050Z-9f97ecec552a/README.md)):

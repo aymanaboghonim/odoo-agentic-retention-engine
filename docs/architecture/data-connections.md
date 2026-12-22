@@ -85,4 +85,4 @@ These checks do not exist yet. They are recorded so the matching implementation 
 
 - Production (beyond the single-host MVP) ports, protocols, authentication and network layout remain undecided. The MVP layout is in [AWS MVP network](#aws-mvp-network); local POC channel transport is in [ADR-0017](../adr/0017-s4-local-channel-transport.md).
 - Odoo version is 19.0 and the API type is JSON-2 with a bearer API key, local only so far ([F-001](../facts-register.md), [ADR-0014](../adr/0014-odoo-19-baseline-and-seeding.md)). For the AWS MVP, ports, network layout, and the read-only role are in [AWS MVP network](#aws-mvp-network); production use is still open (Q11).
-- The production LLM choice. `gpt-6-luna` is the POC choice ([ADR-0016](../adr/0016-s2-llm-evaluation-and-model-selection.md)).
+- The production LLM choice. Claude Haiku `low` is the default and `gpt-6-luna` the backup for now ([ADR-0044](../adr/0044-claude-haiku-is-the-default-model.md)).

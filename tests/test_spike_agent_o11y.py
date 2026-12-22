@@ -12,7 +12,7 @@ from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from engine import telemetry  # noqa: E402
-from engine.proposal_provider import MODEL  # noqa: E402
+from engine.proposal_provider import get_profile  # noqa: E402
 from scripts import spike_agent_o11y as spike  # noqa: E402
 
 # Keys the probe adds on top of the engine allowlist: the documented opt-in and the two
@@ -37,7 +37,7 @@ def test_probe_is_metadata_only_and_matches_the_engine_span() -> None:
     assert not set(attributes) & spike.CONTENT_KEYS  # never message text (ADR-0029)
     assert set(attributes) - AGENT_O11Y_ONLY <= set(telemetry.SPAN_ATTRIBUTES)
     assert attributes["agento11y.record"] is True
-    assert spike.MODEL == MODEL
+    assert spike.MODEL == get_profile("luna-low").model
 
 
 def test_send_exports_one_client_span() -> None:
@@ -49,4 +49,4 @@ def test_send_exports_one_client_span() -> None:
     assert format(span.context.trace_id, "032x") == trace_id
     assert span.resource.attributes["service.name"] == spike.SERVICE
     assert span.attributes is not None
-    assert span.attributes["gen_ai.request.model"] == MODEL
+    assert span.attributes["gen_ai.request.model"] == spike.MODEL
