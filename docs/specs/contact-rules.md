@@ -13,7 +13,7 @@
 
 Scope: ERP runs, for model, fixed and fallback proposals. Synthetic runs go only to a test destination that the operator confirmed, so the hours and the cooldown do not apply to them; the coupon expiry does.
 
-Non-goals: starting a send automatically when the hours open (that is the worker's job, #220); per-customer hours; checking the tone of a model message.
+Non-goals: starting a send automatically when the hours open (the worker does it, [spec](worker-execution.md)); per-customer hours; checking the tone of a model message.
 
 ## Invariants
 
@@ -49,5 +49,5 @@ Non-goals: starting a send automatically when the hours open (that is the worker
 
 ## Risks
 
-- Two executions of the same customer at the same moment can both pass the cooldown check. An operator starts each execution today; #232 and #220 decide the rule for the worker.
+- Two executions of the same customer at the same moment can both pass the cooldown check. Closed in #220: executions of one customer are serialized (WE-3 in the [worker spec](worker-execution.md)).
 - Odoo fills a new partner's timezone from the context of whoever creates the record (`F-113`), so it can be wrong for a customer that staff entered by hand.

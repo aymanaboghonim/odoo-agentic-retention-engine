@@ -56,7 +56,7 @@ flowchart TB
     class main,legend boundary
 ```
 
-In the MVP an operator starts each proposal and each send, and signs in through Cognito to approve. C1 shows Grafana Cloud only; Langfuse still receives telemetry until #195 removes it (see [deployment](#deployment-aws-mvp)). Only tokenized data goes to the model, and only metadata goes to telemetry, except tokenized text of synthetic evaluation runs.
+An operator starts each proposal and each send, unless `WORKER_RUNS` gives them to the worker ([ADR-0041](../adr/0041-worker-sends-what-the-gate-allows.md)); the diagrams show the operator path. Approvers sign in through Cognito. C1 shows Grafana Cloud only; Langfuse still receives telemetry until #195 removes it (see [deployment](#deployment-aws-mvp)). Only tokenized data goes to the model, and only metadata goes to telemetry, except tokenized text of synthetic evaluation runs.
 
 ## C2: Containers of the AI Retention Engine
 
@@ -335,7 +335,7 @@ flowchart TB
     class main,legend boundary
 ```
 
-In synthetic mode `SyntheticCartScanner` takes the place of `ErpCartScanner`. `reconcile_stage` runs every `RECONCILE_INTERVAL_MINUTES`; it can also deactivate a proven orphan coupon in Odoo. The worker never proposes or sends today (TD-8, [ADR-0039](../adr/0039-operator-started-execution-in-the-mvp.md)).
+In synthetic mode `SyntheticCartScanner` takes the place of `ErpCartScanner`. `reconcile_stage` runs every `RECONCILE_INTERVAL_MINUTES`; it can also deactivate a proven orphan coupon in Odoo. With `WORKER_RUNS=propose` or `execute`, `worker_runs` also closes interrupted runs, sends and proposes in each pass, before the scan ([ADR-0041](../adr/0041-worker-sends-what-the-gate-allows.md), [spec](../specs/worker-execution.md)). The diagram shows `off`.
 
 ## Deployment: AWS MVP
 
@@ -507,7 +507,7 @@ After the MVP, see the [STATUS roadmap](../STATUS.md). Whatever plans an action,
 ## Architecture constraints
 
 - Odoo remains the system of record. The engine reads its database and uses the Odoo API for state changes; AI-owned state is stored separately ([ADR-0001](../adr/0001-odoo-system-of-record-and-ai-database.md)).
-- The API, the worker and the operator CLI are entrypoints in one modular monolith ([ADR-0002](../adr/0002-modular-monolith.md)). In the MVP an operator starts each proposal and execution ([ADR-0039](../adr/0039-operator-started-execution-in-the-mvp.md)); worker-owned execution ([ADR-0012](../adr/0012-worker-owned-agent-execution.md)) is the target (TD-8). Scheduled jobs are used instead of a streaming platform ([ADR-0004](../adr/0004-batch-over-streaming.md)).
+- The API, the worker and the operator CLI are entrypoints in one modular monolith ([ADR-0002](../adr/0002-modular-monolith.md)). The worker proposes and executes when `WORKER_RUNS` allows it ([ADR-0041](../adr/0041-worker-sends-what-the-gate-allows.md)); the CLI stays for supervised sends and as break-glass ([ADR-0039](../adr/0039-operator-started-execution-in-the-mvp.md)). Scheduled jobs are used instead of a streaming platform ([ADR-0004](../adr/0004-batch-over-streaming.md)).
 - The retrieval store is PostgreSQL full-text search plus `pgvector` ([ADR-0015](../adr/0015-postgresql-retrieval-store.md)); its scope is [ADR-0038](../adr/0038-retrieval-scope-policy-grounding-now-replies-next.md).
 - The model is `gpt-6-luna`, chosen for the POC ([ADR-0016](../adr/0016-s2-llm-evaluation-and-model-selection.md)), behind a provider-neutral port ([ADR-0003](../adr/0003-llm-interface-and-model-selection.md)). Only synthetic data may be sent to cloud services; the telemetry data rule is in [ADR-0029](../adr/0029-observability-topology-and-telemetry-data-rule.md).
 - Module boundaries are checked in CI (`scripts/check_import_boundaries.py`, [ADR-0028](../adr/0028-explicit-run-state-machine-instead-of-langgraph.md)).

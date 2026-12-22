@@ -42,7 +42,8 @@ locals {
     TELEMETRY_DAILY_LANGFUSE_UNIT_CAP = tostring(var.langfuse_daily_unit_cap)
   })
 
-  common_engine_env = merge(var.breaker_settings, var.reconcile_settings, local.telemetry_env, var.engine_settings, {
+  # #220: WORKER_RUNS is off unless engine_settings turns it on (#253).
+  common_engine_env = merge({ WORKER_RUNS = "off" }, var.breaker_settings, var.reconcile_settings, local.telemetry_env, var.engine_settings, {
     FULL_STACK_SYNTHETIC_ISOLATED = "YES"
     # The engine requires a UUID (fails closed otherwise, #97). Deterministic per stack name.
     FULL_STACK_INSTANCE_ID = uuidv5("url", "https://github.com/aymanaboghonim/odoo-agentic-retention-engine/${var.name_prefix}")

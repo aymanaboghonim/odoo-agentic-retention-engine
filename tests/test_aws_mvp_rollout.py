@@ -30,6 +30,7 @@ TASK_DEF = {
                 {"name": "TELEMETRY_ENABLED", "value": "NO"},
                 {"name": "RECONCILE_STALE_STARTED_MINUTES", "value": "30"},  # #131
                 {"name": "RECONCILE_STAGE", "value": "YES"},  # #132
+                {"name": "WORKER_RUNS", "value": "off"},  # #220
             ],
         },
         {

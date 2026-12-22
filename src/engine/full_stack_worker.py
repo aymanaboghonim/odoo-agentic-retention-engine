@@ -35,6 +35,7 @@ from engine.runtime_state import RuntimeGuard, RuntimeState, RuntimeStateReposit
 from engine.stale_runs import close_changed_cart_runs
 from engine.synthetic_scan import ErpCartScanner, SyntheticCartScanner
 from engine.worker import GuardedScan, Heartbeat, ScanPage, run_scheduled_scans
+from engine.worker_runs import WorkerRunSettings, build_worker_runs
 
 LOG = logging.getLogger(__name__)
 
@@ -166,6 +167,7 @@ def main(argv: list[str] | None = None) -> None:
     breaker_settings = BreakerSettings.from_env(os.environ)  # None = off; invalid fails closed
     reconcile = ReconcileSettings.from_env(os.environ)  # #131: required, fail closed
     stage_settings = StageSettings.from_env(os.environ)  # #132: RECONCILE_STAGE required
+    run_settings = WorkerRunSettings.from_env(os.environ)  # #220: WORKER_RUNS required
     tel = telemetry.configure_from_env(os.environ, service_name="aorte-worker")  # OBS-6
     telemetry.prime_llm(MODEL)  # #178: LLM series at 0 before the first call
     reader = OdooReader(settings.odoo_url)
@@ -190,6 +192,19 @@ def main(argv: list[str] | None = None) -> None:
             if stage_settings is not None
             else None
         )
+        worker_runs = (
+            build_worker_runs(
+                engine,
+                reader,
+                run_settings,
+                os.environ,
+                guard,
+                stop,
+                page_size=settings.page_size,
+            )
+            if run_settings is not None
+            else None
+        )
         register_health_gauges(heartbeat, guard, stop)
         container_stats.register(os.environ)  # ADR-0033: on ECS only
 
@@ -210,6 +225,9 @@ def main(argv: list[str] | None = None) -> None:
             # #132, ADR-0030: resolve held runs every RECONCILE_INTERVAL_MINUTES; never resends.
             if stage is not None:
                 stage.maybe_run(datetime.now(UTC))
+            # #220, ADR-0041: send what is ready, then propose; bounded per pass (WE-6).
+            if worker_runs is not None:
+                worker_runs.run_pass(datetime.now(UTC))
 
         if args.once:
             maintenance()

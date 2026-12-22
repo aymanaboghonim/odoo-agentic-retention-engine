@@ -18,7 +18,7 @@ The pain points below are the [vision](docs/00-vision.md)'s working assumptions 
 
 | Pain point | Answer | Status |
 | :-- | :-- | :-- |
-| Abandoned carts | Follow-up only with the customer's opt-in, and a gated offer | Built, operator-started |
+| Abandoned carts | Follow-up only with the customer's opt-in, and a gated offer | Built, operator-started; worker-owned mode built, not yet run live |
 | Static offers | Offer by cart value, limited by margin | Partly: no customer segments |
 | Churn, no next best action | RFM/CLV over order history | Tier 3 |
 | Slow campaigns | Slow products matched to segments, with human approval | Tier 4 |
@@ -132,7 +132,7 @@ flowchart TB
 
 How to read it:
 
-- **Auto-approved is not auto-sent.** Up to 10%, no human decision is needed. In the MVP an operator still runs the `propose` and `execute` commands, for two reasons: the first sends are supervised, with an exact confirmation of the run and the destination, and worker-owned execution is not built yet. It is the target (#220), and it removes both manual steps for normal traffic ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)).
+- **Auto-approved is not auto-sent.** Up to 10%, no human decision is needed. The first sends are supervised: an operator runs `propose` and `execute`, with an exact confirmation of the run and the destination. The worker can do both steps on its own, within the same gate and with limits per pass, when `WORKER_RUNS` turns it on ([ADR-0041](docs/adr/0041-worker-sends-what-the-gate-allows.md)). It is off by default until its live check (#253).
 - **Two people roles.** The operator runs commands. The approver decides offers over 10%, through an API that checks the role and records who decided.
 - **State and safety.** Each run is a row in PostgreSQL with an explicit state machine. Every state change and its audit event are written in one transaction. Step 7 repeats the gate and recipient checks before the coupon, and they run again before the send in step 8. Effects are claimed and recorded, and an uncertain one is held, never resent. A recheck that fails after the coupon exists leaves the message unsent.
 - **Colors and structure.** Blue, yellow and red mean the same as in the [architecture overview](docs/architecture/system-overview.md) (C4 context, containers, components, deployment), where green is a data store.
@@ -159,7 +159,7 @@ How to read it:
 | State machine, not LangGraph | The steps are known, and each side effect touches money or a customer. Run state, audit, approval and budget share one database and its transactions. A framework's checkpoints would be a second store of run state. | Retries and graph views are our own code. A tool-using agent needs a new decision (#217). | [ADR-0028](docs/adr/0028-explicit-run-state-machine-instead-of-langgraph.md) |
 | RAG over policies | Each model proposal stores the source, version and hash of the passages it used. The store was chosen by a benchmark. | Ahead of need: the live corpus is 8 short passages. It becomes core with customer replies. | [ADR-0038](docs/adr/0038-retrieval-scope-policy-grounding-now-replies-next.md), [ADR-0015](docs/adr/0015-postgresql-retrieval-store.md) |
 | Safety gate and discount ladder | The LLM never decides money. Code sets the offer, and the gate recomputes it, checks margin and budgets, and runs again before execution. | Offers are less personal than a model could make them. | [ADR-0018](docs/adr/0018-financial-safety-gate-decisions.md), [ADR-0035](docs/adr/0035-deterministic-discount-ladder.md) |
-| Operator-started execution | A supervised MVP: a person confirms the run and the destination. | It does not scale. Worker-owned execution is the target (TD-8). | [ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md) |
+| Operator-started execution | A supervised MVP: a person confirms the run and the destination. | It does not scale, so the worker can take over with `WORKER_RUNS`. | [ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md), [ADR-0041](docs/adr/0041-worker-sends-what-the-gate-allows.md) |
 | Grafana Cloud and Agent Observability | One vendor for metrics, logs, traces and generations over OpenTelemetry, on the free plan. | The app's conversation search is not a public API, so it gates nothing. Langfuse runs until #195. | [ADR-0029](docs/adr/0029-observability-topology-and-telemetry-data-rule.md), [ADR-0036](docs/adr/0036-agent-observability-replaces-langfuse.md) |
 | Billing reconciliation | The engine's estimate sees only its own calls. The provider's bill also shows calls outside its ledger. | Alerts come two days late, because the provider's cost data is late. | [ADR-0034](docs/adr/0034-billing-reconciliation-in-its-own-environment.md), [ADR-0037](docs/adr/0037-openai-data-sharing-off-and-one-sided-billing-drift.md) |
 | CloudFront before any UI | It is the HTTPS edge of the approval API. With no custom domain, bearer tokens would otherwise cross the internet without a valid certificate. Its VPC origin keeps the host private: no public IPv4, port 22 closed. | More moving parts at the edge. The S3 UI bucket is groundwork for the Tier 3 operator UI. | [ADR-0020](docs/adr/0020-aws-cloudfront-s3-edge-and-backups.md), [ADR-0024](docs/adr/0024-mvp-ecs-task-layout-and-cloudfront-origin.md) |
@@ -207,7 +207,7 @@ Measured cost ([report](evals/aws-mvp/results/2026-11-19-cost/summary.md)): USD 
 - Arabic dialects and code-switching are not covered by the test sets, whose size and held-out limits are [above](#evaluation-results).
 - Email goes to Mailpit, a test mail server. A production email provider is Tier 4 work.
 - The circuit breaker's thresholds come from evaluation baselines and are not yet confirmed on real traffic ([ADR-0023](docs/adr/0023-circuit-breaker-thresholds.md)).
-- An operator starts every proposal and send ([ADR-0039](docs/adr/0039-operator-started-execution-in-the-mvp.md)), and execution events name the worker as the actor (TD-9).
+- Worker-owned proposals and sends are tested without live services only; they are off by default ([ADR-0041](docs/adr/0041-worker-sends-what-the-gate-allows.md), #253). Model proposal events do not name who started them (TD-9).
 - The worker scans real Odoo carts only with `SCAN_MODE=erp`. The AWS configuration leaves it at the default (`synthetic` review carts), so an operator also runs the cart scan there.
 - The live retrieval corpus is small ([ADR-0038](docs/adr/0038-retrieval-scope-policy-grounding-now-replies-next.md)).
 - The allowed contact hours, the cooldown and the coupon expiry date are enforced in code ([contact rules](docs/specs/contact-rules.md)); the tone of a model message is not checked.

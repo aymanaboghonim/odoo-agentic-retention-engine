@@ -71,6 +71,7 @@ EXCLUDED: dict[str, str] = {
     "src/engine/coupon_code.py": "coupon code format after approval",
     "src/engine/db.py": "durable run storage",
     "src/engine/erp_cli.py": "operator CLI",
+    "src/engine/erp_services.py": "lazy wrappers shared by the CLI and the worker; no behavior",
     "src/engine/execution.py": "execution after approval; the evaluation never executes",
     "src/engine/full_stack_init.py": "stack setup",
     "src/engine/full_stack_worker.py": "scan loop that creates runs",
@@ -86,6 +87,7 @@ EXCLUDED: dict[str, str] = {
     "src/engine/synthetic_scan.py": "scan rules that create runs",
     "src/engine/telemetry.py": "export only; never changes a proposal",
     "src/engine/worker.py": "scan loop that creates runs",
+    "src/engine/worker_runs.py": "picks runs for the covered proposal service; no model text rules",
 }
 # Folders whose files must all be classified (EVW-2). Migrations are storage schema.
 CLASSIFIED_GLOBS: tuple[str, ...] = ("src/engine/*.py", "policies/*")

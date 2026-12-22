@@ -33,7 +33,7 @@ Odoo version, licence, and what the demo data contains are facts to verify (see 
 | Availability | None for the MVP | One host, stopped every night. The original 99.8% needs a highly available design. |
 | P95 latency, retrieval step with query embedding | under 500 ms | Measured 180 ms on the benchmark corpus (34 documents, [report](../evals/retrieval/results/s3-benchmark.md)). Excludes LLM generation. |
 | P50 latency, precomputed features | under 100 ms | Not built. Belongs to the Tier 3 next-best-action slice. |
-| Throughput | None for the MVP | An operator starts each run. Set a target with worker-owned execution (#220). |
+| Throughput | None for the MVP | Set a target after the worker's first live runs (#253). |
 | Discount cap breaches | 0% | Enforced in code and tested (SG-1), and checked by release gate G1 on every live evaluation. |
 | Retrieval Recall@5 | at least 90% | Measured 0.919 on the benchmark corpus. The release gate is set when the live corpus grows ([ADR-0038](adr/0038-retrieval-scope-policy-grounding-now-replies-next.md)). |
 
@@ -47,7 +47,7 @@ Odoo version, licence, and what the demo data contains are facts to verify (see 
 ## Approach
 
 - **Done: POC.** One vertical slice: abandoned cart, then agent, then a policy-grounded message sent by Telegram and email.
-- **Now: cloud MVP.** One AWS host (ECS on EC2) behind CloudFront, with Cognito and S3, and no custom domain (ADR-0019, ADR-0020, ADR-0024). An operator starts each proposal and send (ADR-0039).
+- **Now: cloud MVP.** One AWS host (ECS on EC2) behind CloudFront, with Cognito and S3, and no custom domain (ADR-0019, ADR-0020, ADR-0024). An operator starts each proposal and send until the worker's live check passes (ADR-0041, #253).
 - **Next: Tier 3.** A small operator UI, a recommender and churn next-best-action.
 - **Then: Tier 4, expansion.** A production email provider, WhatsApp, customer replies, a campaign builder, an analytics copilot and an agent framework spike.
 - **Architecture.** A modular monolith (API, worker, operator CLI) next to Odoo. Ports and adapters inside (ADR-0002); CI checks the main import boundaries (BND-1 to BND-5).

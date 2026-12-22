@@ -7,9 +7,9 @@ Issue: #26. This page lists only connections that accepted ADRs already decide. 
 | From | To | Purpose | Access rule | Decided in |
 | :-- | :-- | :-- | :-- | :-- |
 | Engine | Odoo database | Read abandoned carts and customer history | Read-only database role. Never writes. | [ADR-0001](../adr/0001-odoo-system-of-record-and-ai-database.md) |
-| Operator CLI, worker | Odoo API | Create a coupon (CLI); deactivate a proven orphan coupon (worker) | Only path that changes Odoo. Worker-owned execution is the target, [ADR-0039](../adr/0039-operator-started-execution-in-the-mvp.md). Odoo applies business rules and taxes. | [ADR-0001](../adr/0001-odoo-system-of-record-and-ai-database.md), [ADR-0012](../adr/0012-worker-owned-agent-execution.md) |
+| Operator CLI, worker | Odoo API | Create a coupon (CLI, or the worker with `WORKER_RUNS=execute`); deactivate a proven orphan coupon (worker) | Only path that changes Odoo ([ADR-0041](../adr/0041-worker-sends-what-the-gate-allows.md)). Odoo applies business rules and taxes. | [ADR-0001](../adr/0001-odoo-system-of-record-and-ai-database.md), [ADR-0012](../adr/0012-worker-owned-agent-execution.md) |
 | Engine | AI database | Features, audit log, idempotency keys, checkpoints, approvals, vector chunks | Separate Postgres container with its own database and role | [ADR-0001](../adr/0001-odoo-system-of-record-and-ai-database.md) |
-| Operator CLI | Messaging channels | Sends approved messages. There is no inbound customer channel in the flow yet. | Through `ChannelPort` (Telegram first) and `EmailPort` (Mailpit in the POC). In the MVP the operator CLI dispatches ([ADR-0039](../adr/0039-operator-started-execution-in-the-mvp.md)). Local S4 transports are in [ADR-0017](../adr/0017-s4-local-channel-transport.md). | [ADR-0013](../adr/0013-poc-channels-and-whatsapp-verification.md), [ADR-0012](../adr/0012-worker-owned-agent-execution.md), [ADR-0017](../adr/0017-s4-local-channel-transport.md) |
+| Operator CLI, worker | Messaging channels | Sends approved messages. There is no inbound customer channel in the flow yet. | Through `ChannelPort` (Telegram first) and `EmailPort` (Mailpit in the POC). The operator CLI dispatches; the worker does too, by email only, with `WORKER_RUNS=execute` ([ADR-0041](../adr/0041-worker-sends-what-the-gate-allows.md)). Local S4 transports are in [ADR-0017](../adr/0017-s4-local-channel-transport.md). | [ADR-0013](../adr/0013-poc-channels-and-whatsapp-verification.md), [ADR-0012](../adr/0012-worker-owned-agent-execution.md), [ADR-0017](../adr/0017-s4-local-channel-transport.md) |
 
 ### Local POC channel transports
 
@@ -18,7 +18,7 @@ Issue: #26. This page lists only connections that accepted ADRs already decide. 
   The bot token is embedded in the API URL and must not appear in logs or
   errors. Normalized inbound events are handed to the API ingress boundary.
   The S4 test message goes through the worker dispatcher; ERP messages go
-  through the operator CLI ([ADR-0039](../adr/0039-operator-started-execution-in-the-mvp.md)). See
+  through the operator CLI only ([ADR-0041](../adr/0041-worker-sends-what-the-gate-allows.md)). See
   [F-039](../facts-register.md#f-039) and [ADR-0017](../adr/0017-s4-local-channel-transport.md).
 - Local email uses SMTP to Mailpit at `127.0.0.1:1025`; the Mailpit UI/API is
   `http://127.0.0.1:8025`. Mailpit's defaults do not use SMTP encryption,
@@ -62,7 +62,7 @@ Each channel has one job. Mixing them is a design error.
 
 - Used only when the engine must change state: create a coupon, register a campaign, or convert a cart.
 - Odoo keeps control of business rules and taxes.
-- In the MVP the operator CLI creates coupons and the worker only deactivates proven orphan coupons ([ADR-0039](../adr/0039-operator-started-execution-in-the-mvp.md)). The API records decisions and never calls Odoo.
+- The operator CLI creates coupons, and so does the worker with `WORKER_RUNS=execute` ([ADR-0041](../adr/0041-worker-sends-what-the-gate-allows.md)). The worker also deactivates proven orphan coupons. The API records decisions and never calls Odoo.
 - Every call goes through the safety gate and approval flow first ([safety-gate.md](../specs/safety-gate.md), [agent-state-machine.md](../specs/agent-state-machine.md)).
 
 ### 3. Retrieval (RAG)
