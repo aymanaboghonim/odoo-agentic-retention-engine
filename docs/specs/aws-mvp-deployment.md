@@ -86,7 +86,7 @@ Each `propose` or `execute` session creates two synthetic customers with one car
 
 - Given a reviewed plan, when `tf_safe.sh apply` runs, then only that plan file is applied and a zero-drift re-plan follows.
 - Given no plan file, or one that failed the check, when `tf_safe.sh apply` runs, then it exits nonzero before calling Terraform (INF-7).
-- Failure: given an expired SSO session, when any step calls AWS, then it stops with "run `aws sso login --profile aws-mvp`". The agent starts the login and the owner only approves it in the browser.
+- Failure: given an expired SSO session, when any step calls AWS, then it stops with "run `aws sso login --profile aws-mvp --use-device-code`". The agent starts the login and the owner only approves it in the browser.
 - Abuse: given a change that adds port 22 ingress, a `0.0.0.0/0` rule, or an `aws_eip`, when CI runs, then the source policy check fails the PR (INF-1, INF-2).
 - Abuse: given a plan that would replace the Cognito pool or empty a bucket, when the plan check runs, then it fails unless the owner passes `--allow-replace` for that address (INF-7).
 
