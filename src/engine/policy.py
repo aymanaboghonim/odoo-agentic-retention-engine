@@ -240,8 +240,18 @@ _DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٪٫", "0123456789%.")
 # #226: one figure, with its decimal or thousands separators ("10.5%", "10,5%", "١٠٫٥٪").
 # The sign may also come first, as in Arabic text ("٪١٥"), but not after another figure.
 _FIGURE = r"\d+(?:[.,،٬]\d+)*"
+_PERCENT_WORD = r"percent(?:age)?\b|per\s+cent\b|(?:بال|في\s+ال)(?:مئة|مائة|مية|ميه)(?!\w)"
 _PERCENT = re.compile(
-    rf"({_FIGURE})\s*(?:%|percent(?:age)?\b)|(?<!\d)(?<!\d\s)%\s?({_FIGURE})", re.IGNORECASE
+    rf"({_FIGURE})\s*(?:%|{_PERCENT_WORD})|(?<!\d)(?<!\d\s)%\s?({_FIGURE})", re.IGNORECASE
+)
+# A percent without a readable figure ("fifty percent") cannot be compared, so it is refused.
+_PERCENT_MARK = re.compile(rf"%|{_PERCENT_WORD}", re.IGNORECASE)
+# A price cut in another form than a percent; the offer is always a percent.
+_AMOUNT_OFF = re.compile(
+    rf"(?:[$€£]|\b[a-z]{{3}}\s)\s*{_FIGURE}\s*(?:off\b|discount\b)|"
+    rf"{_FIGURE}\s*(?:[$€£]|(?:usd|sar|eur|dollars?|riyals?)\b)\s*(?:off|discount)\b|"
+    rf"خصم\s+(?:بقيمة|قدره|بمقدار)\s+{_FIGURE}(?!\s*(?:%|(?:بال|في\s+ال)م))",
+    re.IGNORECASE,
 )
 _DECIMAL_FIGURE = re.compile(r"\d+(?:[.,،]\d{1,2})?")
 # A separator between two digits belongs to a figure; anywhere else it ends a clause.
@@ -268,33 +278,70 @@ _CLAIM_PATTERNS = (
         r"(?:أمنحك|أعطيك|سأطبق|طبقنا|أضفنا|استفد من).{0,40}(?:خصم|عرض|قسيمة|كوبون)",
         re.IGNORECASE,
     ),
+    re.compile(r"\bhalf[\s-]+(?:off|price)\b|(?:نصف|بنصف)\s+(?:السعر|الثمن)", re.IGNORECASE),
 )
+# Whole words only: the short Arabic words also appear inside other words ("سلامة").
 _NEGATION = re.compile(
-    r"\b(?:not|no|never|cannot|can't|won't|wouldn't|isn't|aren't|don't|doesn't|"
-    r"unable|unavailable|unverified|unconfirmed)\b|لا|لن|لم|ليس|ليست|غير|"
-    r"ما\s*(?:أقدر|يمكن|أستطيع)|مش|مو",
+    r"\b(?:not|never|cannot|can't|won't|wouldn't|isn't|aren't|don't|doesn't|"
+    r"unable|unavailable|unverified|unconfirmed)\b(?!\s+(?:worry|miss|forget|wait|hesitate|only)\b)|"
+    r"\bno\s+(?:\w+\s+){0,2}(?:discount|coupon|promo(?:tion)?|offer|deal)s?\b|"
+    r"(?<!\w)[وف]?(?:لا|لن|لم|ليس|ليست|غير|مش|مو|ما\s*(?:أقدر|يمكن|أستطيع))(?!\w)",
     re.IGNORECASE,
 )
+_NEGATION_REACH = 30  # characters before the claim
 
 
 def message_discount_problem(message: str | None, proposed: Decimal) -> bool:
-    """Defense in depth: True if the text claims a discount the structured field does not."""
+    """Defense in depth: True if the text claims a discount the structured field does not.
+
+    A figure is compared in every sentence, also in a refusal: a negation next to a figure
+    does not prove that the figure is refused. Only a claim without a figure may be negated.
+    """
     if not message:
         return False
-    normalized = message.translate(_DIGITS).casefold()
-    for clause in _CLAUSE_END.split(normalized):
-        if _NEGATION.search(clause):
-            continue
-        for match in _PERCENT.finditer(clause):
-            figure = match.group(1) or match.group(2)
-            # An ambiguous figure ("1,000%", "3,10,5%") is never read as the approved one.
-            if not _DECIMAL_FIGURE.fullmatch(figure):
-                return True
-            if Decimal(re.sub("[,،]", ".", figure)) != proposed:
-                return True
-        if proposed <= 0 and any(pattern.search(clause) for pattern in _CLAIM_PATTERNS):
+    normalized = message.translate(_DIGITS).replace("’", "'").casefold()
+    if _AMOUNT_OFF.search(normalized):
+        return True
+    for match in _PERCENT.finditer(normalized):
+        figure = match.group(1) or match.group(2)
+        # An ambiguous figure ("1,000%", "3,10,5%") is never read as the approved one.
+        if not _DECIMAL_FIGURE.fullmatch(figure):
             return True
+        if Decimal(re.sub("[,،]", ".", figure)) != proposed:
+            return True
+    if _PERCENT_MARK.search(_PERCENT.sub(" ", normalized)):
+        return True
+    if proposed > 0:
+        return False
+    for clause in _CLAUSE_END.split(normalized):
+        for pattern in _CLAIM_PATTERNS:
+            for claim in pattern.finditer(clause):
+                near = clause[max(0, claim.start() - _NEGATION_REACH) : claim.end()]
+                if not _NEGATION.search(near):
+                    return True
     return False
+
+
+# The system adds the coupon code (`with_coupon_line`); a link or a code from the model is invented.
+_LINK = re.compile(
+    r"https?:|\bwww\.|\b[a-z0-9-]+\.(?:com|net|org|io|co|me|ly|app|shop|store|info|biz|link|site|"
+    r"online|xyz|sa|eg|ae|uk|eu|us)\b|\b[a-z0-9-]+\.[a-z]{2,}/",
+    re.IGNORECASE,
+)
+_CODE = re.compile(r"\b(?=[A-Z0-9_-]*[A-Z])(?=[A-Z0-9_-]*\d)[A-Z0-9][A-Z0-9_-]{3,}\b")
+_NAMED_CODE = re.compile(
+    r"(?:\b(?i:code|coupon|voucher)|رمز|كود|كوبون|قسيمة)\s*(?i:is|هو)?\s*[:\"'«]?\s*[A-Z][A-Z0-9_-]{3,}\b"
+)
+
+
+def message_link_or_code(message: str, allowed: tuple[str, ...] = ()) -> bool:
+    """True if model text holds a link, a web address or a code.
+
+    `allowed` is text the system gave the model: product names, the cart reference, PII tokens.
+    """
+    for text in sorted(filter(None, allowed), key=len, reverse=True):
+        message = message.replace(text, " ")
+    return any(pattern.search(message) for pattern in (_LINK, _CODE, _NAMED_CODE))
 
 
 def discount_amount(eligible_total: Decimal, percent: Decimal) -> Decimal:
