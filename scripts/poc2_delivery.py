@@ -191,6 +191,7 @@ def main() -> None:
                 provider,
                 Gate(gate_config, PostgresGateLedger(engine)),
                 settings,
+                actor="poc2-delivery-review",
             )
             print(f"run_id={run.id}", flush=True)
             with progress("delivery-proposal"):

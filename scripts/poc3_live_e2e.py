@@ -417,6 +417,7 @@ def main(argv: list[str] | None = None) -> int:
                 provider,
                 Gate(gate_config, PostgresGateLedger(engine)),
                 settings,
+                actor="poc3-live-e2e",
             )
             with progress("live-e2e-proposal"):
                 service.generate(

@@ -607,7 +607,9 @@ def test_message_price_matches_odoo_value(db: sa.Engine) -> None:
             trigger_type="synthetic", trigger_ref="9:1", idempotency_key=f"q13-{uuid.uuid4()}"
         )
         created.append(run.id)
-        service = ProposalService(db, OneCart(), OnePolicy(), PriceProvider(price), gate, settings)
+        service = ProposalService(
+            db, OneCart(), OnePolicy(), PriceProvider(price), gate, settings, actor="test"
+        )
         try:
             service.generate(run.id, customer_id=9, cart_id=1, language="en", request="Total?")
         except ProposalError as error:

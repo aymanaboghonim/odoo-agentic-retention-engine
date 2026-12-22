@@ -116,6 +116,7 @@ def main() -> None:
             provider,
             Gate(gate_config, PostgresGateLedger(engine)),
             settings,
+            actor="capacity-proposal",
         )
         with progress("proposal-generation"):
             generate_capacity_proposal(

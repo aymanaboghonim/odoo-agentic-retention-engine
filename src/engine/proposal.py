@@ -331,7 +331,12 @@ class ProposalService:
         gate: Gate,
         settings: ProposalSettings,
         runtime: RuntimeGuard | None = None,
+        *,
+        actor: str,
     ) -> None:
+        if not actor.strip():
+            raise ValueError("a proposal needs a named actor")
+        self._actor = actor
         self.engine = engine
         self.runtime = runtime
         self.runs = RunRepository(engine)
@@ -397,7 +402,9 @@ class ProposalService:
             raise ProposalError("synthetic proposals are not enabled")
         # KS-3: a halted engine refuses before any state change, so the run stays resumable.
         state = self.runtime.require_not_halted() if self.runtime else RuntimeState.ACTIVE
-        self.runs.transition(run_id, RunState.RECEIVED, RunState.VALIDATING_INPUT, actor="system")
+        self.runs.transition(
+            run_id, RunState.RECEIVED, RunState.VALIDATING_INPUT, actor=self._actor
+        )
         try:
             if language not in {"en", "ar"} or not request.strip():
                 raise ProposalError("invalid language or empty request")
@@ -405,7 +412,7 @@ class ProposalService:
             if execution_channel not in {None, "telegram", "mailpit"}:
                 raise ProposalError("invalid execution channel")
             self.runs.transition(
-                run_id, RunState.VALIDATING_INPUT, RunState.LOADING_CONTEXT, actor="system"
+                run_id, RunState.VALIDATING_INPUT, RunState.LOADING_CONTEXT, actor=self._actor
             )
             cart = self.carts.get_cart(cart_id)
             if cart is None or cart.partner_id != customer_id or cart.order_id != cart_id:
@@ -434,7 +441,10 @@ class ProposalService:
             if state is RuntimeState.FALLBACK:
                 # KS-4: no retrieval, no model budget, no provider call; same gate and approval.
                 self.runs.transition(
-                    run_id, RunState.LOADING_CONTEXT, RunState.GENERATING_PROPOSAL, actor="system"
+                    run_id,
+                    RunState.LOADING_CONTEXT,
+                    RunState.GENERATING_PROPOSAL,
+                    actor=self._actor,
                 )
                 self._finish(
                     run_id,
@@ -481,7 +491,7 @@ class ProposalService:
                 "offer": {"discount_percent": format(offer, "f")},
             }
             self.runs.transition(
-                run_id, RunState.LOADING_CONTEXT, RunState.GENERATING_PROPOSAL, actor="system"
+                run_id, RunState.LOADING_CONTEXT, RunState.GENERATING_PROPOSAL, actor=self._actor
             )
             call_id = uuid.uuid4()
             self.budget.reserve(
@@ -634,7 +644,7 @@ class ProposalService:
                 reason = "provider_error"
             else:
                 reason = f"proposal_error:{type(error).__name__}"
-            self.runs.fail(run_id, reason=reason)
+            self.runs.fail(run_id, reason=reason, actor=self._actor)
             LOG.warning("proposal run=%s status=failed reason=%s", run_id, reason)
             raise
 
@@ -674,11 +684,13 @@ class ProposalService:
                 run_id,
                 RunState.EVALUATING_POLICY,
                 RunState.REJECTED,
-                actor="system",
+                actor=self._actor,
                 detail={"reason": "gate_or_non_dispatch_action"},
             )
         elif decision.outcome is Outcome.NEEDS_APPROVAL:
-            self.runs.request_approval(run_id, self.gate, ttl=self.settings.approval_ttl)
+            self.runs.request_approval(
+                run_id, self.gate, ttl=self.settings.approval_ttl, actor=self._actor
+            )
         LOG.info("proposal run=%s status=validated schema=%s", run_id, schema_version)
 
     def _persist(
@@ -708,4 +720,5 @@ class ProposalService:
             fingerprint=proposal.fingerprint(),
             proposal=record,
             gate_result=decision,
+            actor=self._actor,
         )

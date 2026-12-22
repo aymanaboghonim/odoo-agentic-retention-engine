@@ -69,6 +69,7 @@ and dispatch belong to #66–#68. The full live evaluation is #69.
 | AP-9 | CI tests use a fake provider and do not call live providers. | `make ci`, `test_proposal_valid_with_fake_provider` |
 | AP-10 | A request that names a cart or order reference other than the customer's own ends as `refuse`, with no discount and no coupon line, whatever the model chose (#189). | `test_foreign_cart_request_is_refused_even_with_an_offer`, `test_foreign_reference_rule`, `test_model_sees_its_own_cart_reference`, `test_own_reference_is_masked_like_the_request` |
 | AP-11 | The contact check exempts only this shop's order numbers: the cart's own reference, and its letter prefix with 7 or 8 digits. Every other phone number or email fails closed (#218). | `test_order_number_is_not_a_phone_number`, `test_contact_check_without_a_plain_order_name`, `test_long_own_order_number_reaches_a_message`, `test_long_foreign_order_number_is_refused` |
+| AP-12 | Every run event of a proposal names who started it (`worker`, or `erp-operator` for the CLI), also when it is refused or fails; a proposal without a named actor is refused (#249). | `test_proposal_events_name_who_started_it`, `test_proposal_without_an_actor_is_refused` |
 
 ## Behavior
 
