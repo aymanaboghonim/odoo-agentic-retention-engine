@@ -1,4 +1,4 @@
-"""INF-1..INF-7 policy gate (spec: docs/specs/aws-mvp-deployment.md). Hermetic: no AWS."""
+"""INF-1..INF-7 and INF-10..INF-12 policy gate (spec: docs/specs/aws-mvp-deployment.md). Hermetic: no AWS."""
 
 from __future__ import annotations
 
@@ -7,7 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from scripts.check_terraform_policy import check_plan, check_source, load_source, main
+from scripts.check_terraform_policy import (
+    check_plan,
+    check_source,
+    load_source,
+    main,
+    review_first,
+)
+
+REPO = Path(__file__).resolve().parents[1]
 
 GOOD = """
 provider "aws" {
@@ -328,3 +336,207 @@ def test_destroy_plan_allows_only_deletes() -> None:
     assert violations == [] and summary["delete"] == 2
     sneaky = _plan(_change("aws_s3_bucket.ui", ["delete"]), _change("aws_iam_role.x", ["create"]))
     assert [v.rule for v in check_plan(sneaky, set(), destroy_plan=True)[0]] == ["INF-7"]
+
+
+DEPLOY_ROLE = """
+data "aws_iam_policy_document" "trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:owner@1/name@2:environment:demo"]
+    }
+  }
+}
+data "aws_iam_policy_document" "rights" {
+  statement {
+    actions   = ["ecs:DescribeTaskDefinition"]
+    resources = ["*"]
+  }
+  statement {
+    actions   = ["iam:PassRole"]
+    resources = ["arn:aws:iam::1:role/task"]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+}
+resource "aws_iam_role" "deploy" {
+  name               = "deploy"
+  assume_role_policy = data.aws_iam_policy_document.trust.json
+}
+resource "aws_iam_role_policy" "deploy" {
+  role   = aws_iam_role.deploy.id
+  policy = data.aws_iam_policy_document.rights.json
+}
+resource "aws_iam_role_policy_attachment" "managed" {
+  role       = aws_iam_role.deploy.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+resource "aws_ecs_task_definition" "core" {
+  family = "core"
+  volume {
+    name      = "proc"
+    host_path = "/proc"
+  }
+}
+"""
+
+
+def _messages(tmp_path: Path, text: str) -> list[str]:
+    (tmp_path / "main.tf").write_text(GOOD + text)
+    return [str(violation) for violation in check_source(load_source([tmp_path]))]
+
+
+def test_a_careful_role_passes(tmp_path: Path) -> None:
+    assert _messages(tmp_path, DEPLOY_ROLE) == []
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        ('"ecs:DescribeTaskDefinition"', '"ecs:*"', "name each action"),
+        ('"ecs:DescribeTaskDefinition"', '"ecs:StopTask"', "may not apply to every resource"),
+        ('"ecs:DescribeTaskDefinition"', '"iam:PutRolePolicy"', "only iam:PassRole"),
+        ('"ecs:DescribeTaskDefinition"', '"sts:AssumeRole"', "take over another role"),
+        ('["ecs:DescribeTaskDefinition"]', '["a:b"]\n    not_resources = ["x"]', "not_resources"),
+        ("role/task", "role/*", "needs exact role names"),
+        ("iam:PassedToService", "aws:RequestTag/x", "condition on iam:PassedToService"),
+        (":environment:demo", ":*", "names one environment"),
+        (":environment:demo", ":ref:refs/heads/main", "names one environment"),
+        ('["sts.amazonaws.com"]', '["other"]', "exact audience"),
+        ('type        = "Federated"', 'type        = "AWS"', "only an AWS service or GitHub"),
+        ("AmazonSSMManagedInstanceCore", "AdministratorAccess", "managed policy is not reviewed"),
+        ("data.aws_iam_policy_document.rights.json", 'file("p.json")', "policy must be"),
+        ('  name               = "deploy"', '  managed_policy_arns = ["x"]', "managed_policy_arns"),
+        ('host_path = "/proc"', 'host_path = "/"', "host path / is not reviewed"),
+    ],
+)
+def test_each_right_that_is_too_wide_is_refused(
+    tmp_path: Path, old: str, new: str, expected: str
+) -> None:
+    assert DEPLOY_ROLE.count(old) == 1, old
+    found = _messages(tmp_path, DEPLOY_ROLE.replace(old, new))
+    assert any("INF-1" in m and expected in m for m in found), found
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('data "external" "x" {\n  program = ["id"]\n}\n', "data source is not reviewed"),
+        (
+            'resource "terraform_data" "x" {\n  provisioner "local-exec" {\n'
+            '    command = "id"\n  }\n}\n',
+            "a provisioner runs a program",
+        ),
+        ('module "m" {\n  source = "./m"\n}\n', "block module is not allowed"),
+        (
+            'terraform {\n  required_providers {\n    x = {\n      source = "someone/x"\n'
+            "    }\n  }\n}\n",
+            "provider x (someone/x) is not reviewed",
+        ),
+        ('ephemeral "external" "x" {\n}\n', "is not reviewed"),
+    ],
+)
+def test_nothing_may_run_a_program_during_a_plan(tmp_path: Path, text: str, expected: str) -> None:
+    found = _messages(tmp_path, text)
+    assert any("INF-10" in m and expected in m for m in found), found
+
+
+def test_json_configuration_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "extra.tf.json").write_text("{}")
+    assert any("JSON is not read" in message for message in _messages(tmp_path, ""))
+
+
+def _created(kind: str, after: dict[str, object], mode: str = "managed") -> dict[str, object]:
+    change = {"actions": ["create"], "after": after}
+    return {"address": f"{kind}.x", "type": kind, "mode": mode, "change": change}
+
+
+@pytest.mark.parametrize(
+    ("kind", "after", "expected"),
+    [
+        (
+            "aws_iam_role_policy",
+            {
+                "policy": json.dumps(
+                    {"Statement": {"Effect": "Allow", "Action": "*", "Resource": "*"}}
+                )
+            },
+            "name each action",
+        ),
+        (
+            "aws_iam_role",
+            {
+                "assume_role_policy": json.dumps(
+                    {
+                        "Statement": [
+                            {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": "*"}
+                        ]
+                    }
+                )
+            },
+            "only an AWS service or GitHub",
+        ),
+        (
+            "aws_iam_role_policy_attachment",
+            {"policy_arn": "arn:aws:iam::aws:policy/AdministratorAccess"},
+            "AdministratorAccess is not reviewed",
+        ),
+        (
+            "aws_ecs_task_definition",
+            {"container_definitions": json.dumps([{"name": "a", "privileged": True}])},
+            "container a is privileged",
+        ),
+        ("aws_ecs_task_definition", {"volume": [{"host_path": "/etc"}]}, "host path /etc"),
+        (
+            "aws_ecs_task_definition",
+            {
+                "container_definitions": json.dumps(
+                    [{"name": "a", "linuxParameters": {"capabilities": {"add": ["SYS_ADMIN"]}}}]
+                )
+            },
+            "adds capabilities",
+        ),
+    ],
+)
+def test_the_resolved_plan_follows_the_same_rules(
+    kind: str, after: dict[str, object], expected: str
+) -> None:
+    violations, _ = check_plan({"resource_changes": [_created(kind, after)]}, set())
+    assert any(expected in str(violation) for violation in violations), violations
+
+
+def test_a_plan_may_not_read_an_unreviewed_data_source() -> None:
+    violations, _ = check_plan({"resource_changes": [_created("external", {}, "data")]}, set())
+    assert [violation.rule for violation in violations] == ["INF-10"]
+
+
+def test_the_reviewer_sees_rights_and_containers_first() -> None:
+    changes = [
+        _created("aws_iam_role_policy", {}),
+        _created("aws_cloudwatch_log_group", {}),
+        _created("aws_ecs_task_definition", {}),
+    ]
+    assert review_first({"resource_changes": changes}) == [
+        "create aws_iam_role_policy.x",
+        "create aws_ecs_task_definition.x",
+    ]
+
+
+def test_every_root_of_this_repository_passes() -> None:
+    roots = sorted(p for p in (REPO / "deploy" / "terraform").iterdir() if p.is_dir())
+    assert len(roots) >= 3
+    assert check_source(load_source(roots)) == []
