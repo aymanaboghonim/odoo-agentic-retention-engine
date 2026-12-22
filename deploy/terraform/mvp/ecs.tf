@@ -42,8 +42,9 @@ locals {
     TELEMETRY_DAILY_LANGFUSE_UNIT_CAP = tostring(var.langfuse_daily_unit_cap)
   })
 
-  # #220: WORKER_RUNS is off unless engine_settings turns it on (#253).
-  common_engine_env = merge({ WORKER_RUNS = "off" }, var.breaker_settings, var.reconcile_settings, local.telemetry_env, var.engine_settings, {
+  # #220: WORKER_RUNS is off unless engine_settings turns it on (#253). LLM_PROFILE is
+  # explicit: empty would mean Haiku (ADR-0044), and a live check of its API over IPv6 is open (#280).
+  common_engine_env = merge({ WORKER_RUNS = "off", LLM_PROFILE = "luna-low" }, var.breaker_settings, var.reconcile_settings, local.telemetry_env, var.engine_settings, {
     FULL_STACK_SYNTHETIC_ISOLATED = "YES"
     # The engine requires a UUID (fails closed otherwise, #97). Deterministic per stack name.
     FULL_STACK_INSTANCE_ID = uuidv5("url", "https://github.com/aymanaboghonim/odoo-agentic-retention-engine/${var.name_prefix}")
@@ -254,6 +255,7 @@ locals {
         { name = "ODOO_READONLY_DATABASE_URL", valueFrom = "${local.param_arn}/odoo-readonly-url" },
         { name = "PRIVACY_TOMBSTONE_PEPPER", valueFrom = "${local.param_arn}/privacy-tombstone-pepper" },
         { name = "OPENAI_API_KEY", valueFrom = "${local.param_arn}/openai-api-key" },
+        { name = "ANTHROPIC_API_KEY", valueFrom = "${local.param_arn}/anthropic-api-key" },
         { name = "TELEGRAM_BOT_TOKEN", valueFrom = "${local.param_arn}/telegram-bot-token" },
         { name = "ODOO_API_KEY", valueFrom = "${local.param_arn}/odoo-api-key" },
         { name = "ERP_TELEGRAM_CHAT_ID", valueFrom = "${local.param_arn}/telegram-chat-id" },
