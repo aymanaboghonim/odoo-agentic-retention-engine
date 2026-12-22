@@ -14,6 +14,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from engine.proposal_provider import profile_from_env
+
 PROJECT = "poc68-isolated"
 COMPOSE = Path(__file__).resolve().parents[1] / "deploy/full-stack-compose.yml"
 UNITS = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3}
@@ -74,8 +76,9 @@ def preflight(compose: list[str], output: Path, run_id: uuid.UUID, attempt: str)
         raise ValueError("output directory must already exist and be writable")
     if not shutil.which("docker"):
         raise ValueError("docker is required")
-    if not os.environ.get("OPENAI_API_KEY"):
-        raise ValueError("OPENAI_API_KEY is required for the authorized live proposal")
+    key_env = profile_from_env(os.environ).key_env
+    if not os.environ.get(key_env):
+        raise ValueError(f"{key_env} is required for the authorized live proposal")
     network = json.loads(command(["docker", "network", "inspect", PROJECT + "_private"]))[0]
     if not network["Internal"] or network["Labels"].get("com.docker.compose.project") != PROJECT:
         raise ValueError("the stack must use its own internal Compose network")

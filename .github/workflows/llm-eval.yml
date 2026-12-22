@@ -8,6 +8,11 @@ name: LLM evaluation
 
 on:
   workflow_dispatch:
+    inputs:
+      profile:
+        description: "LLM profile from src/engine/llm_profiles.json (empty: the default)"
+        required: false
+        default: ""
   push:
     branches: [main]
     # EVW-2: exactly the covered files of scripts/eval_fingerprint.py (a test checks this).
@@ -72,6 +77,8 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
       ENGINE_DATABASE_URL: postgresql://engine:eval-only-throwaway@127.0.0.1:5432/engine
       EVAL_THROWAWAY_DATABASE: "YES"
+      # ADR-0043. Empty on a push: the default profile. Only this file's scripts read it.
+      EVAL_PROFILE: ${{ inputs.profile }}
       TELEMETRY_ENABLED: "YES"
       TELEMETRY_ENVIRONMENT: eval
       TELEMETRY_EVAL_TEXT: "YES"
@@ -95,14 +102,15 @@ jobs:
           uv run --no-sync python -c 'from huggingface_hub import snapshot_download; from engine.retrieval import MODEL_FILES, MODEL_REPOSITORY, MODEL_REVISION; snapshot_download(repo_id=MODEL_REPOSITORY, revision=MODEL_REVISION, token=False, allow_patterns=MODEL_FILES)'
       # EVW-5: preflight before any paid call; it needs no secret.
       - name: Preflight (no provider call)
-        run: uv run --no-sync python -m scripts.release_gate_ci --output-dir evals/release/results
+        run: uv run --no-sync python -m scripts.release_gate_ci --output-dir evals/release/results --profile "$EVAL_PROFILE"
       - id: live
         name: Run the evaluation (paid, hard ceiling in code)
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
           LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
-        run: uv run --no-sync python -m scripts.release_gate_ci --output-dir evals/release/results --execute-live
+        run: uv run --no-sync python -m scripts.release_gate_ci --output-dir evals/release/results --profile "$EVAL_PROFILE" --execute-live
       - name: Job summary
         env:
           REPORT_DIR: ${{ steps.live.outputs.report_dir }}

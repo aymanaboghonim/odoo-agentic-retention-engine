@@ -216,7 +216,9 @@ services:
       GATE_AUTO_MAX_PERCENT: ${GATE_AUTO_MAX_PERCENT:-}
       GATE_HARD_CAP_PERCENT: ${GATE_HARD_CAP_PERCENT:-}
       GATE_OFFER_LADDER: ${GATE_OFFER_LADDER:-}  # #177, ADR-0035; required, e.g. {"100":"5","250":"10","500":"15"}
+      LLM_PROFILE: ${LLM_PROFILE:-}  # ADR-0043; empty means the default in llm_profiles.json
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ODOO_URL: http://odoo:8069
       ODOO_DB_NAME: odoo
       ODOO_API_KEY: ${FULL_STACK_ODOO_API_KEY:-}

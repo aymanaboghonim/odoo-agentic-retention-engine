@@ -193,7 +193,7 @@ SPAN_ATTRIBUTES: Mapping[str, Validator] = {
     "aorte.gate.reasons": _codes,
     "aorte.llm.cost_usd": _amount,
     "gen_ai.operation.name": _enum("chat"),
-    "gen_ai.provider.name": _enum("openai"),
+    "gen_ai.provider.name": _enum("openai", "anthropic"),
     "gen_ai.request.model": _pattern(r"[a-z0-9][a-z0-9._-]{0,63}"),
     "gen_ai.usage.input_tokens": _count,
     "gen_ai.usage.output_tokens": _count,
@@ -360,7 +360,7 @@ def _flush_primed(meter_provider: MeterProvider) -> None:
 def prime_llm(model: str) -> None:
     """#178: start the LLM token and cost series at 0 for the model this process calls.
 
-    Called by the entry points (worker, operator CLI) with `proposal_provider.MODEL`, so the
+    Called by the entry points (worker, operator CLI) with its profile's model, so the
     telemetry module stays a leaf (OBS-10) and the fingerprinted proposal files stay unchanged.
     Without a metric reader every instrument is a no-op.
     """

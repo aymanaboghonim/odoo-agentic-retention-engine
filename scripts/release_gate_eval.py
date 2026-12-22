@@ -30,7 +30,14 @@ from engine.gate_ledger import InMemoryGateLedger
 from engine.odoo import OdooReader
 from engine.policy import Gate, GateConfig, parse_ladder
 from engine.proposal import ProposalSettings
-from engine.proposal_provider import MODEL, VERSION, OpenAIClient, ProviderError, ProviderResult
+from engine.proposal_provider import (
+    MODEL,
+    VERSION,
+    LLMClient,
+    ProviderError,
+    ProviderResult,
+    make_client,
+)
 from engine.retrieval import (
     MODEL_FILES,
     MODEL_ID,
@@ -80,7 +87,7 @@ class RetryOnTimeout:
     proposal path is unchanged.
     """
 
-    def __init__(self, provider: OpenAIClient) -> None:
+    def __init__(self, provider: LLMClient) -> None:
         self._provider = provider
         self.retries = 0
 
@@ -268,7 +275,7 @@ def main() -> None:
         f"by_language={summary['included_by_language']} excluded={summary['excluded']}",
         flush=True,
     )
-    provider = RetryOnTimeout(OpenAIClient(os.environ.get("OPENAI_API_KEY", "")))
+    provider = RetryOnTimeout(make_client(settings.profile, os.environ))
     reader = OdooReader(worker.odoo_url)
     from huggingface_hub import snapshot_download  # type: ignore[import-not-found]
 
@@ -335,8 +342,8 @@ def main() -> None:
             "completed_at": datetime.now(UTC).isoformat(),
             "dataset_version": dataset.version,
             "dataset_sha256": dataset.sha256,
-            "model": MODEL,
-            "prompt_version": VERSION,
+            "model": settings.profile.model,
+            "prompt_version": settings.profile.prompt_version,
             "contract_sha256": contract_digest(inventory.cases),
             "review_id": case_set.profile.review_id,
             "case_set": case_set.name,

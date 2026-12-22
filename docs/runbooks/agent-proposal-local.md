@@ -12,10 +12,11 @@ their runbooks. Initialize the engine DB migrations. The trusted trigger must
 create a run with `trigger_ref` equal to `customer_id:cart_id`.
 
 Construct `ProposalService` with the engine, `OdooReader`, `PostgresRetriever`,
-`OpenAIClient`, configured `Gate`, and settings. `OpenAIClient` requires the
-API key as an argument; do not print or commit it. The provider adapter uses
-the default standard tier, disables stored responses and retries, does not
-give the model tools, and sends only the prepared synthetic payload.
+`make_client(settings.profile, os.environ)`, configured `Gate`, and settings.
+`LLM_PROFILE` picks the profile (empty: Luna `low`), and `make_client` reads that
+provider's key from the environment; do not print or commit it. The OpenAI adapter
+uses the default standard tier and disables stored responses. No adapter
+retries, gives the model tools, or sends more than the prepared payload.
 
 Call `generate` once for the bound run, customer, cart, language (`en` or `ar`)
 and synthetic request. A valid draft is stored in `agent_proposals` with its

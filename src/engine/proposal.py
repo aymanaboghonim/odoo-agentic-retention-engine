@@ -32,7 +32,13 @@ from engine.proposal_budget import (
     ReviewBudget,
     settled_usd,
 )
-from engine.proposal_provider import MODEL, VERSION, LLMClient, ProviderError
+from engine.proposal_provider import (
+    DEFAULT_PROFILE,
+    LLMClient,
+    LLMProfile,
+    ProviderError,
+    profile_from_env,
+)
 from engine.retrieval import Retriever
 from engine.runs import RunState
 from engine.runtime_state import RuntimeGuard, RuntimeState
@@ -187,6 +193,8 @@ class ProposalSettings:
     approval_ttl: timedelta = DEFAULT_APPROVAL_TTL
     # #227: the same setting that Odoo coupons use, so the message states the stored date.
     coupon_days: int = DEFAULT_COUPON_DAYS
+    # #259: which provider, model, prompt and price; the client is built from the same profile.
+    profile: LLMProfile = DEFAULT_PROFILE
 
     def __post_init__(self) -> None:
         if self.synthetic_only is not True and self.erp_enabled is not True:
@@ -202,15 +210,20 @@ class ProposalSettings:
             or not 1 <= self.output_tokens <= 128_000
         ):
             raise ValueError("invalid request token limits")
-        if self.rate.input_per_million < Decimal("0.125") or self.rate.output_per_million < Decimal(
-            "0.5"
+        if (
+            self.rate.input_per_million < self.profile.input_usd_per_million
+            or self.rate.output_per_million < self.profile.output_usd_per_million
         ):
-            raise ValueError("rates must conservatively cover F-005 standard pricing")
+            raise ValueError("rates must conservatively cover the profile's standard pricing")
         if not self.budget_usd.is_finite() or self.budget_usd <= 0:
             raise ValueError("per-run budget must be positive")
 
     @classmethod
-    def from_env(cls, env: Mapping[str, str]) -> ProposalSettings:
+    def from_env(
+        cls, env: Mapping[str, str], *, profile: LLMProfile | None = None
+    ) -> ProposalSettings:
+        """`profile` is only for evaluations; the runtime reads LLM_PROFILE (released only)."""
+        profile = profile or profile_from_env(env)
         try:
             budget = Decimal(env["PROPOSAL_BUDGET_USD"])
             input_tokens = int(env["PROPOSAL_INPUT_TOKEN_LIMIT"])
@@ -230,10 +243,11 @@ class ProposalSettings:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             rate=Rate(
-                Decimal("0.125"),
-                Decimal("0.50"),
-                "F-005 standard text including cache writes; verified 2026-11-06",
+                profile.input_usd_per_million,
+                profile.output_usd_per_million,
+                profile.rate_source,
             ),
+            profile=profile,
             review_budget=review_budget,
             erp_enabled=env.get("PROPOSAL_ERP_MODE") == "YES",
             approval_ttl=approval_ttl_from_env(env),
@@ -249,9 +263,9 @@ def approval_ttl_from_env(env: Mapping[str, str]) -> timedelta:
         raise ValueError("APPROVAL_TTL_HOURS must be an integer") from error
 
 
-def _record_llm_usage(rate: Rate, input_tokens: int, output_tokens: int) -> None:
+def _record_llm_usage(name: str, rate: Rate, input_tokens: int, output_tokens: int) -> None:
     """OBS-9: report the settled ledger amount, computed by the same function as `settle`."""
-    model = {"gen_ai.request.model": MODEL}
+    model = {"gen_ai.request.model": name}
     telemetry.count("aorte.llm.tokens", input_tokens, {**model, "gen_ai.token.type": "input"})
     telemetry.count("aorte.llm.tokens", output_tokens, {**model, "gen_ai.token.type": "output"})
     telemetry.count(
@@ -484,8 +498,8 @@ class ProposalService:
                 **{
                     "aorte.run_id": str(run_id),
                     "gen_ai.operation.name": "chat",
-                    "gen_ai.provider.name": "openai",
-                    "gen_ai.request.model": MODEL,
+                    "gen_ai.provider.name": self.settings.profile.provider,
+                    "gen_ai.request.model": self.settings.profile.model,
                     "langfuse.observation.type": "generation",
                     # #193, ADR-0036: listed as a generation in Grafana Agent Observability.
                     "agento11y.record": True,
@@ -546,7 +560,12 @@ class ProposalService:
                 output_tokens=result.output_tokens,
                 rate=self.settings.rate,
             )
-            _record_llm_usage(self.settings.rate, result.input_tokens, result.output_tokens)
+            _record_llm_usage(
+                self.settings.profile.model,
+                self.settings.rate,
+                result.input_tokens,
+                result.output_tokens,
+            )
             if not within:
                 raise ProposalError("provider usage exceeded reservation")
             if not result.complete:
@@ -606,6 +625,7 @@ class ProposalService:
                 cart,
                 execution_channel,
                 tokenizer,
+                schema_version=self.settings.profile.prompt_version,
             )
         except Exception as error:
             if isinstance(error, (ProposalError, BudgetError)):
@@ -628,7 +648,7 @@ class ProposalService:
         execution_channel: Literal["telegram", "mailpit"] | None,
         tokenizer: PiiTokenizer,
         *,
-        schema_version: str = VERSION,
+        schema_version: str,
     ) -> None:
         """Gate, persist, and route one proposal; shared by the model and fixed-rule paths."""
         with telemetry.span(
@@ -671,7 +691,7 @@ class ProposalService:
         cart: AbandonedCart,
         execution_channel: Literal["telegram", "mailpit"] | None,
         pii_tokens: dict[str, object],
-        schema_version: str = VERSION,
+        schema_version: str,
     ) -> None:
         record = asdict(proposal)
         record["action"] = answer["action"]

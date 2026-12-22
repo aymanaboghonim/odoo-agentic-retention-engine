@@ -25,7 +25,7 @@ from engine.gate_ledger import PostgresGateLedger
 from engine.odoo import OdooReader
 from engine.policy import Gate, GateConfig
 from engine.proposal import ProposalService
-from engine.proposal_provider import OpenAIClient
+from engine.proposal_provider import make_client
 from engine.retrieval import (
     MODEL_FILES,
     MODEL_ID,
@@ -68,7 +68,7 @@ def main() -> None:
     worker = WorkerSettings.from_env(os.environ)
     settings = capacity_proposal_settings(os.environ)
     gate_config = GateConfig.from_env(os.environ)
-    provider = OpenAIClient(os.environ.get("OPENAI_API_KEY", ""))
+    provider = make_client(settings.profile, os.environ)
     reader = OdooReader(worker.odoo_url)
     reader.verify_synthetic_readonly_role()
     from huggingface_hub import snapshot_download  # type: ignore[import-not-found]
