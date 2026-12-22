@@ -52,7 +52,7 @@ from engine.odoo import (
 from engine.policy import Gate, GateConfig, Outcome, as_dict
 from engine.privacy import AllowlistGuard, PiiTokenizer, PrivacySettings, consent_channel
 from engine.proposal import approval_ttl_from_env
-from engine.proposal_provider import MODEL
+from engine.proposal_provider import profile_from_env
 from engine.runs import RunState
 from engine.runtime_state import EngineHalted, RuntimeGuard, RuntimeStateRepository
 
@@ -258,10 +258,8 @@ def propose(live: _Live, args: argparse.Namespace) -> None:
             _fixed_proposal(live, args.run_id, cart, args.language, args.channel)
         else:
             from engine.proposal import ProposalService, ProposalSettings
-            from engine.proposal_provider import OpenAIClient
+            from engine.proposal_provider import make_client
             from engine.retrieval import LocalE5Embedder, PostgresRetriever
-
-            api_key = live.env.get("OPENAI_API_KEY", "")
 
             settings = ProposalSettings.from_env(live.env)
             if not settings.erp_enabled or settings.review_budget is None:
@@ -272,10 +270,11 @@ def propose(live: _Live, args: argparse.Namespace) -> None:
                 live.engine,
                 live.reader,
                 LazyRetriever(lambda: PostgresRetriever(live.engine, LocalE5Embedder())),
-                LazyProvider(lambda: OpenAIClient(api_key)),
+                LazyProvider(lambda: make_client(settings.profile, live.env)),
                 live.gate(),
                 settings,
                 runtime=live.runtime,
+                actor=OPERATOR_ACTOR,
             ).generate(
                 args.run_id,
                 customer_id=customer,
@@ -367,7 +366,8 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     source = os.environ if env is None else env
     try:
         tel = telemetry.configure_from_env(source, service_name="aorte-operator")  # OBS-6
-        telemetry.prime_llm(MODEL)  # #178: LLM series at 0 before the first call
+        # #178: LLM series at 0 before the first call.
+        telemetry.prime_llm(profile_from_env(source).model)
     except ValueError as error:
         print(f"stage=preflight status=failed reason={error}", file=sys.stderr, flush=True)
         return 1

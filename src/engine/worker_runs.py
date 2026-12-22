@@ -43,7 +43,7 @@ from engine.policy import Gate, GateConfig
 from engine.privacy import AllowlistGuard, PrivacySettings
 from engine.proposal import ProposalService, ProposalSettings
 from engine.proposal_budget import ReviewBudget, settled_usd
-from engine.proposal_provider import OpenAIClient
+from engine.proposal_provider import make_client
 from engine.retrieval import LocalE5Embedder, PostgresRetriever
 from engine.runtime_state import EngineHalted, RuntimeGuard, RuntimeState
 
@@ -290,12 +290,11 @@ def build_worker_runs(
     proposals = ProposalSettings.from_env(env)
     if not proposals.erp_enabled:
         raise ValueError("WORKER_RUNS needs PROPOSAL_ERP_MODE=YES")
-    api_key = env.get("OPENAI_API_KEY", "").strip()
-    if not api_key:
-        raise ValueError("WORKER_RUNS needs OPENAI_API_KEY")
+    if not env.get(proposals.profile.key_env, "").strip():
+        raise ValueError(f"WORKER_RUNS needs {proposals.profile.key_env}")
     gate = Gate(GateConfig.from_env(env), PostgresGateLedger(engine))
     retriever = LazyRetriever(lambda: PostgresRetriever(engine, LocalE5Embedder()))
-    provider = LazyProvider(lambda: OpenAIClient(api_key))
+    provider = LazyProvider(lambda: make_client(proposals.profile, env))
     execution = None
     if settings.send:
         execution_settings = ExecutionSettings.from_env(env)
@@ -326,7 +325,9 @@ def build_worker_runs(
         )
 
     def proposer(current: ProposalSettings) -> ProposalService:
-        return ProposalService(engine, reader, retriever, provider, gate, current, runtime=runtime)
+        return ProposalService(
+            engine, reader, retriever, provider, gate, current, runtime=runtime, actor=WORKER_ACTOR
+        )
 
     return WorkerRuns(
         engine,

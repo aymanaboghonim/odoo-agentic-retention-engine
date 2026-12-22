@@ -9,7 +9,7 @@ import psycopg
 from psycopg import sql
 from sqlalchemy.engine import make_url
 
-from engine.config import EngineConfig
+from engine.config import EngineConfig, db_limits
 from engine.db import create_engine, upgrade_schema
 from engine.odoo import OdooReader
 
@@ -196,7 +196,7 @@ def main() -> None:
                 dbname="odoo",
                 user="odoo",
                 password=admin_password,
-                connect_timeout=3,
+                **db_limits({"connect_timeout": 3}),
             ) as conn:
                 if odoo_ready(conn):
                     break
@@ -206,7 +206,11 @@ def main() -> None:
     print("stage=configure-readonly-role status=started", flush=True)
     configure_readonly_role(
         lambda: psycopg.connect(
-            host="odoo-db", dbname="odoo", user="odoo", password=admin_password
+            host="odoo-db",
+            dbname="odoo",
+            user="odoo",
+            password=admin_password,
+            **db_limits(),
         ),
         reader_password,
     )
@@ -219,7 +223,11 @@ def main() -> None:
         engine_monitor, odoo_monitor = monitor
         configure_monitor_role(
             lambda: psycopg.connect(
-                host="odoo-db", dbname="odoo", user="odoo", password=admin_password
+                host="odoo-db",
+                dbname="odoo",
+                user="odoo",
+                password=admin_password,
+                **db_limits(),
             ),
             "odoo",
             odoo_monitor,
@@ -231,6 +239,7 @@ def main() -> None:
                 dbname="engine",
                 user="engine",
                 password=engine_parts.password,
+                **db_limits(),
             ),
             "engine",
             engine_monitor,

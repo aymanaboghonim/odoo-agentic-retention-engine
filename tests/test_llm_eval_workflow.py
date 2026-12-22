@@ -39,6 +39,7 @@ if not URL and os.environ.get("REQUIRE_DB_TESTS") == "1":
 
 SECRETS = {
     "OPENAI_API_KEY": "sk-proj-" + "7" * 20,
+    "ANTHROPIC_API_KEY": "sk-ant-" + "7" * 20,
     "LANGFUSE_PUBLIC_KEY": "pk-lf-" + "1" * 12,
     "LANGFUSE_SECRET_KEY": "sk-lf-" + "2" * 12,
 }
@@ -85,6 +86,10 @@ def test_eval_workflow_preflight_and_ceiling() -> None:
     live = step("Run the evaluation (paid, hard ceiling in code)")
     assert EVALUATE.index("Preflight (no provider call)") < EVALUATE.index("Run the evaluation")
     assert "secrets." not in preflight and "--execute-live" not in preflight
+    # ADR-0043: the profile is an environment value, never pasted into the script.
+    for part in (preflight, live):
+        assert '--profile "$EVAL_PROFILE"' in part
+    assert "      EVAL_PROFILE: ${{ inputs.profile }}\n" in EVALUATE
     assert "--execute-live" in live and "scripts.release_gate_ci" in live
 
     # The ceilings: per set and in total, under the owner's USD 2.00 per evaluation.
@@ -212,7 +217,8 @@ def test_eval_report_has_no_secrets_and_synthetic_only() -> None:
     assert ci.POLICY_SOURCE == ROOT / "policies" / "synthetic.json"
     source = (ROOT / "scripts" / "release_gate_ci.py").read_text(encoding="utf-8")
     options = re.findall(r'add_argument\("(--[\w-]+)"', source)
-    assert options == ["--output-dir", "--execute-live"]
+    # `--profile` picks a model, never data (ADR-0043).
+    assert options == ["--output-dir", "--execute-live", "--profile"]
     for item in ci.CI_SETS:
         assert ci.proposal_settings(item).synthetic_only is True
 
