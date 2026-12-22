@@ -97,6 +97,7 @@ class ErpScanSettings:
     privacy: PrivacySettings
     channel: ConsentChannel
     cooldown_days: int
+    max_runs_per_cart: int
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> ErpScanSettings:
@@ -104,10 +105,15 @@ class ErpScanSettings:
         if channel not in CONSENT_CHANNELS:
             raise ValueError("ERP_SCAN_CHANNEL must be email or telegram")
         cooldown = cooldown_days_from_env(env)
+        privacy = PrivacySettings.from_env(env)
+        raw = env.get("CART_MAX_RUNS", "").strip()
+        if not raw.isdigit() or not 1 <= int(raw) <= 100:
+            raise ValueError("CART_MAX_RUNS must be an integer from 1 to 100 (PR-8)")
         return cls(
-            PrivacySettings.from_env(env),
+            privacy,
             "email" if channel == "email" else "telegram",
             cooldown,
+            int(raw),
         )
 
 
@@ -140,6 +146,7 @@ def build_scanner(settings: WorkerSettings, engine: Engine, reader: OdooReader) 
                 page_size=settings.page_size,
                 channel=erp.channel,
                 cooldown_days=erp.cooldown_days,
+                max_runs_per_cart=erp.max_runs_per_cart,
             )
         )
     return SyntheticCartScanner(

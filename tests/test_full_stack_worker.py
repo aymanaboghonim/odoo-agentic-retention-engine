@@ -111,6 +111,16 @@ def test_erp_scan_mode_requires_explicit_q12_settings() -> None:
         WorkerSettings.from_env(
             {**erp_env, "ERP_SCAN_CHANNEL": "email", "CAMPAIGN_COOLDOWN_DAYS": "7"}
         )
+    with pytest.raises(ValueError, match="CART_MAX_RUNS"):
+        WorkerSettings.from_env(
+            {
+                **erp_env,
+                "ERP_SCAN_CHANNEL": "email",
+                "CAMPAIGN_COOLDOWN_DAYS": "7",
+                "PRIVACY_RETENTION_DAYS": "30",
+                "PRIVACY_TOMBSTONE_PEPPER": "p" * 32,
+            }
+        )
     with pytest.raises(ValueError, match="SCAN_MODE"):
         WorkerSettings.from_env({**ENV, "SCAN_MODE": "everything"})
     settings = WorkerSettings.from_env(
@@ -120,6 +130,7 @@ def test_erp_scan_mode_requires_explicit_q12_settings() -> None:
             "CAMPAIGN_COOLDOWN_DAYS": "7",
             "PRIVACY_RETENTION_DAYS": "30",
             "PRIVACY_TOMBSTONE_PEPPER": "p" * 32,
+            "CART_MAX_RUNS": "3",
         }
     )
     assert settings.scan_mode == "erp" and settings.erp is not None
@@ -136,6 +147,7 @@ def test_erp_scan_mode_requires_explicit_q12_settings() -> None:
                     "CAMPAIGN_COOLDOWN_DAYS": "7",
                     "PRIVACY_RETENTION_DAYS": "30",
                     "PRIVACY_TOMBSTONE_PEPPER": "p" * 32,
+                    "CART_MAX_RUNS": "3",
                 },
             },
             clear=True,
