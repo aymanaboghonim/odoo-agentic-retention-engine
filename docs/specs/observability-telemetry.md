@@ -70,7 +70,7 @@ All fail closed. `TELEMETRY_ENABLED` must be `YES` or `NO`. With `YES`, the Graf
 | OBS-8 | Metric labels come from a closed set with no per-run IDs. | `test_metric_label_cardinality_is_bounded` |
 | OBS-9 | The exported estimated USD for a call equals its settled `proposal_calls` estimate. | `test_cost_metric_matches_budget_ledger` |
 | OBS-10 | The gate and the LLM adapter do not import telemetry. | `scripts/check_import_boundaries.py` rule BND-5 |
-| OBS-11 | Every configured export host has an AAAA record before the AWS rollout. | smoke SM-6, `test_smoke_checks_export_host_ipv6` |
+| OBS-11 | Every configured export host has an AAAA record before the AWS rollout. | smoke SM-6, `test_aws_mvp_requires_an_aaaa_record_before_any_export`, `test_sm6_runs_the_telemetry_check_in_the_operator_container` |
 | RL-1 | The relay serves only `/lf-otel/*`, only to the Langfuse origin, with caching off, and returns 403 without the secret header. | `tests/test_lf_relay.py` (`test_relay_behavior_policy` with python-hcl2, function logic under Node), live `aws cloudfront test-function` |
 | BR-1 | The billing job prints no amounts or keys; a missing provider day is `unknown`, never 0. | `test_billing_reconcile_output_and_missing_bucket` |
 | BR-2 | Drift is one-sided: a day is `drift` only when the provider bills more than the estimate by over USD 0.10; a lower bill (caching, free tokens) is `pass` (#175). | `test_drift_includes_merged_evaluation_reports`, `test_unfinished_day_and_push_failure` |

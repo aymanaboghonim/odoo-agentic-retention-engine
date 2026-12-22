@@ -73,6 +73,12 @@ repos:
         entry: uv run --no-sync python scripts/check_readme_claims.py
         language: system
         pass_filenames: false
+      - id: doc-drift
+        name: check that specs, settings and code name the same things
+        entry: uv run --no-sync python scripts/check_doc_drift.py
+        language: system
+        pass_filenames: false
+        always_run: true
       - id: diagrams
         name: check diagrams (pinned layout, key, size limits)
         entry: uv run --no-sync python scripts/check_diagrams.py
