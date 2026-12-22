@@ -92,7 +92,7 @@ repos:
         pass_filenames: false
         always_run: true
       - id: terraform
-        name: terraform fmt, validate, and policy (INF-1..INF-7)
+        name: terraform fmt, validate, and policy (INF-1..INF-7, INF-10..INF-12)
         entry: bash scripts/check_terraform.sh
         language: system
         pass_filenames: false

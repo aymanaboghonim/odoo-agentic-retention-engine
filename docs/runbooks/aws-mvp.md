@@ -1,10 +1,10 @@
 # Runbook: AWS MVP deployment, start/stop, and cleanup
 
-Issue #96 (part B of #88). Design: [ADR-0019](../adr/0019-aws-ecs-on-ec2-cloud-runtime.md), [ADR-0020](../adr/0020-aws-cloudfront-s3-edge-and-backups.md), [ADR-0024](../adr/0024-mvp-ecs-task-layout-and-cloudfront-origin.md). Invariants: [AWS MVP deployment spec](../specs/aws-mvp-deployment.md). Every command below is a dry run unless it says `--apply` or `apply --confirm`.
+Issue #96 (part B of #88). Design: [ADR-0019](../adr/0019-aws-ecs-on-ec2-cloud-runtime.md), [ADR-0020](../adr/0020-aws-cloudfront-s3-edge-and-backups.md), [ADR-0024](../adr/0024-mvp-ecs-task-layout-and-cloudfront-origin.md). Invariants: [AWS MVP deployment spec](../specs/aws-mvp-deployment.md). The `aws_mvp*.py` commands are a dry run unless you add `--apply`, and `tf_safe.sh` changes AWS only with `apply --confirm`. These act at once: `scripts/aws_mvp_rollout.sh`, `gh workflow run`, `gh api -X DELETE`, `gh secret set` and the `aws ce` commands that update or start something.
 
 ## Rules
 
-- Never use the root user. Every command needs `AWS_PROFILE=aws-mvp` (Identity Center admin). The scripts refuse root and refuse default credentials.
+- Never use the root user. Every command needs `AWS_PROFILE=aws-mvp` (Identity Center admin). `tf_safe.sh` and the `aws_mvp.py` commands refuse root and default credentials. `aws_mvp_rollout.sh` does not check: set `AWS_PROFILE` yourself.
 - Never run a bare `terraform apply`. Use `scripts/tf_safe.sh`: it saves a plan, checks it against INF-1..INF-7, prints a plan id, and applies only that plan with `--confirm <plan-id>`. Then it requires an empty re-plan.
 - `--apply` on the ops scripts and `--confirm` on `tf_safe.sh` are for the owner, or for the agent after the owner approved that exact plan id.
 - `<= USD 13/month` is a target, not a cap. Budget alerts lag hours behind spend (`F-053`); the nightly stop and the cleanup are the real limits.
@@ -34,7 +34,7 @@ Each session: *Actions → AWS session → Run workflow*, choose the flow, then 
 | `execute` | also one worker pass that sends what the gate allows, to Mailpit; 10:00 to 19:00 Riyadh time only | same |
 | `stop` | only stops the host | none |
 
-The deployed engine image must include #251, so run *Deploy AWS MVP* first. That deploy needs the Terraform change of #220 (`WORKER_RUNS`). The first `smoke` session (2026-12-22, run 51041007076) took 10.5 minutes: 9 to start, 1 for the checks, 25 seconds to stop. If a run is lost, start the `stop` flow; the nightly stop is the last backstop.
+`propose` and `execute` need an engine image that includes #251, so run *Deploy AWS MVP* first; `smoke` and `stop` do not. Before that deploy, apply the Terraform change that sets `WORKER_RUNS` (#220) and `LLM_PROFILE` (#269). The first `smoke` session (2026-12-22, run 51041007076) took 10.5 minutes: 9 to start, 1 for the checks, 25 seconds to stop. If a run is lost, start the `stop` flow; the nightly stop is the last backstop.
 
 ## SSO session (12 hours)
 
@@ -84,7 +84,7 @@ aws sts get-caller-identity --profile aws-mvp --query Arn --output text
 
 ## Live deploy and smoke (#97)
 
-Owner decisions (2026-11-17): the model comes through the S3 backups bucket; channels are Mailpit and the dedicated Telegram test chat; at most one model proposal with a USD 0.50 cap; the stack stays about 48 hours for cost measurement, then full cleanup. Steps marked **owner** are hand-offs. Every Terraform change goes through `tf_safe.sh` plan, review, and `--confirm`.
+Owner decisions (2026-11-17): the model comes through the S3 backups bucket; channels are Mailpit and the dedicated Telegram test chat; at most one model proposal with a USD 0.50 cap; the stack stays about 48 hours for cost measurement, then full cleanup (replaced by ADR-0026: the stack stays, stopped, and the teardown is #120). Steps marked **owner** are hand-offs. Every Terraform change goes through `tf_safe.sh` plan, review, and `--confirm`.
 
 1. Bootstrap root (First deploy, step 1). Then create the GitHub environment `aws-mvp` with the owner as required reviewer, and set its **secrets** (not variables: variables print in public logs, #142) `AWS_DEPLOY_ROLE_ARN` to the `deploy_role_arn` output and `AWS_BACKUPS_BUCKET` to the `backups_bucket` output. Pipe the values into `gh secret set <NAME> --env aws-mvp`; never paste them into a shell history line or a doc.
 2. MVP root with `core_desired_count = 0` (First deploy, step 2). **Owner:** confirm the AWS budget subscription email.
@@ -100,7 +100,7 @@ Owner decisions (2026-11-17): the model comes through the S3 backups bucket; cha
    gh workflow run deploy-aws.yml
    ```
 
-   Evaluation gate (#157): the `eval-gate` job runs first and needs a merged live evaluation report for the commit's behavior fingerprint ([live-evaluation runbook](live-evaluation.md)). It blocks when there is none or when G1..G3 failed. When only G4/G5 warn, pass a reason, which is written to the job summary: `gh workflow run deploy-aws.yml -f quality_override_reason="<why>"`. The deploy job runs only from `main`.
+   Evaluation gate (#157): the `eval-gate` job runs first and needs a merged live evaluation report for the current fingerprint of each released profile (today Haiku `low` and Luna `low`) ([live-evaluation runbook](live-evaluation.md)). It blocks when there is none or when G1..G3 failed. When only G4/G5 warn, pass a reason, which is written to the job summary: `gh workflow run deploy-aws.yml -f quality_override_reason="<why>"`. The deploy job runs only from `main`.
 
    Public log check (#142): the workflow masks the account ID first and turns off the Docker build record. After a run, download the log and count the account ID and the bucket name (keep them in shell variables, do not print them); both counts must be 0, and the run must have no artifacts:
 
@@ -124,7 +124,7 @@ Owner decisions (2026-11-17): the model comes through the S3 backups bucket; cha
    python scripts/aws_mvp.py ecr-prune --apply    # after review; keeps every amd64 pin
    ```
 
-5. Secrets: `openai-api-key`, `telegram-bot-token`, and `telegram-chat-id` (**owner** provides the token and chat id) through `scripts/aws_mvp_secrets.sh`.
+5. Secrets, all before the first start (**owner** provides the values): `openai-api-key`, `telegram-bot-token`, `telegram-chat-id`, `grafana-otlp-token`, `langfuse-public-key` and `langfuse-secret-key` through `scripts/aws_mvp_secrets.sh`, and the relay key with `python -m scripts.aws_mvp relay-key --apply`. With telemetry on, the engine does not start with a placeholder.
 6. Apply `core_desired_count = 1` through `tf_safe.sh`, then `scripts/aws_mvp_start.sh --apply --url <api_base_url>`.
 7. Odoo (**owner**): forward port 18069 with Session Manager, change the demo admin password, and create a named API key. Store it with `scripts/aws_mvp_secrets.sh odoo-api-key`.
 8. Operators (**owner**): create two users in the Cognito pool, one in `viewer` and one in `approver`. Sign in once per user to set up TOTP MFA, and keep each token in a mode-600 file:
@@ -168,7 +168,7 @@ Owner decisions (2026-11-17): the model comes through the S3 backups bucket; cha
    python -m scripts.aws_mvp exec --apply -- python -m scripts.erp_minimal_fixtures --confirmed-synthetic
    ```
 
-10. Smoke (SM-1..SM-5) with a report:
+10. Smoke (SM-1..SM-6) with a report:
 
     ```bash
     python scripts/aws_mvp_smoke.py --apply --base-url <cloudfront_url> \
@@ -222,7 +222,7 @@ Owner decisions (2026-11-17): the model comes through the S3 backups bucket; cha
 
     Until it is active, use account-wide cost. That is valid only while `status` finds nothing else billable in the account.
 
-13. Measure: RAM and disk on the host (`docker stats`, `free -m`, `df -h` over SSM Run Command), and image sizes (`docker images`, `aws ecr describe-images`). The 2026-11-18 values are in `F-075`. After about 48 hours, read the daily cost in Cost Explorer, filtered by `Project=aorte-mvp`. Then run Cleanup and `status --expect-clean --include-bootstrap` (#107).
+13. Measure: RAM and disk on the host (`docker stats`, `free -m`, `df -h` over SSM Run Command), and image sizes (`docker images`, `aws ecr describe-images`). The 2026-11-18 values are in `F-075`. The cost was measured in #107 (`F-076`). Do not run Cleanup after a session: stop the stack. The full teardown is #120.
 
 Status and cleanup do not use AWS Resource Groups or the tag search API: that API kept stale records after deletion (`F-070`), and some resources (the CloudFront service security group, Cognito groups and clients) are not tagged. The tools query each service API by tag and name instead, and sweep the whole account for untagged billables.
 
@@ -357,4 +357,4 @@ python scripts/aws_mvp_status.py --expect-clean
 
 ## Limits
 
-The first live apply, deploy, smoke (all of SM-1..SM-5), end-to-end flow, and nightly stop ran on 2026-11-18 (#97, [smoke report](../../evals/aws-mvp/results/2026-11-18-smoke/summary.md)). The live cleanup and the measured cost come in #107.
+The first live apply, deploy, smoke (all of SM-1..SM-5), end-to-end flow, and nightly stop ran on 2026-11-18 (#97, [smoke report](../../evals/aws-mvp/results/2026-11-18-smoke/summary.md)). The cost was measured in #107 (`F-076`). Cleanup has only had a live dry run; the full teardown is #120.
