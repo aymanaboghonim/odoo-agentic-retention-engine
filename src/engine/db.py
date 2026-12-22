@@ -387,7 +387,12 @@ class RunRepository:
         ]
 
     def request_approval(
-        self, run_id: uuid.UUID, gate: Gate, *, ttl: timedelta = DEFAULT_APPROVAL_TTL
+        self,
+        run_id: uuid.UUID,
+        gate: Gate,
+        *,
+        ttl: timedelta = DEFAULT_APPROVAL_TTL,
+        actor: str = "system",
     ) -> None:
         """Evaluate and persist one approval request with its state and audit."""
         if not isinstance(ttl, timedelta) or ttl <= timedelta(0):
@@ -453,7 +458,7 @@ class RunRepository:
                     run_id=run_id,
                     from_state=RunState.EVALUATING_POLICY.value,
                     to_state=RunState.AWAITING_APPROVAL.value,
-                    actor="system",
+                    actor=actor,
                     detail={"snapshot_hash": token, "expires_at": (now + ttl).isoformat()},
                     at=now,
                 )
@@ -1115,7 +1120,7 @@ class RunRepository:
         with self._engine.connect() as conn:
             return self._execution_record(conn, run_id)
 
-    def authorize_execution(self, run_id: uuid.UUID, *, context_hash: str) -> Run:
+    def authorize_execution(self, run_id: uuid.UUID, *, context_hash: str, actor: str) -> Run:
         """Move a validated proposal to ready only if its approved snapshot is unchanged."""
         now = datetime.now(UTC)
         with self._engine.begin() as conn:
@@ -1138,7 +1143,7 @@ class RunRepository:
                     run_id=run_id,
                     from_state=RunState.EVALUATING_POLICY.value,
                     to_state=RunState.READY_TO_EXECUTE.value,
-                    actor="worker",
+                    actor=actor,
                     detail={"context_hash": context_hash},
                     at=now,
                 )
@@ -1153,6 +1158,7 @@ class RunRepository:
         fingerprint: str,
         proposal: dict[str, Any],
         gate_result: dict[str, Any],
+        actor: str = "system",
     ) -> None:
         """Store the proposal and its state transition in the same transaction."""
         expected, new = RunState.GENERATING_PROPOSAL, RunState.EVALUATING_POLICY
@@ -1181,7 +1187,7 @@ class RunRepository:
                     run_id=run_id,
                     from_state=expected.value,
                     to_state=new.value,
-                    actor="system",
+                    actor=actor,
                     detail={"schema_version": schema_version, "fingerprint": fingerprint},
                     at=now,
                 )
@@ -1234,7 +1240,7 @@ class RunRepository:
         return _to_run(row)
 
     def claim_execution(
-        self, run_id: uuid.UUID, *, binding_hash: str, context_hash: str
+        self, run_id: uuid.UUID, *, binding_hash: str, context_hash: str, actor: str
     ) -> uuid.UUID:
         """Claim a ready run once, atomically recording its transition and binding."""
         if len(binding_hash) != 64 or any(c not in "0123456789abcdef" for c in binding_hash):
@@ -1263,7 +1269,7 @@ class RunRepository:
                     run_id=run_id,
                     from_state=RunState.READY_TO_EXECUTE.value,
                     to_state=RunState.EXECUTING.value,
-                    actor="worker",
+                    actor=actor,
                     detail={"binding_hash": binding_hash},
                     at=now,
                 )
@@ -1342,6 +1348,7 @@ class RunRepository:
         binding_hash: str,
         effect: str,
         max_attempts: int,
+        actor: str,
         email: bool = False,
     ) -> int:
         """Record an attempt before a request; an unfinished attempt is never retried.
@@ -1401,7 +1408,11 @@ class RunRepository:
                     )
                 )
             self._execution_event(
-                conn, run_id, {"effect": effect, "status": "started", "attempt": attempt}, now
+                conn,
+                run_id,
+                {"effect": effect, "status": "started", "attempt": attempt},
+                now,
+                actor,
             )
         return attempt
 
@@ -1414,6 +1425,7 @@ class RunRepository:
         effect: str,
         attempt: int,
         status: str,
+        actor: str,
         reference: str | None = None,
     ) -> None:
         """Record a known result; uncertainty is a terminal hold, not a retry."""
@@ -1446,11 +1458,17 @@ class RunRepository:
             if changed is None:
                 raise ExecutionConflict("effect has no active attempt")
             self._execution_event(
-                conn, run_id, {"effect": effect, "status": status, "attempt": attempt}, now
+                conn, run_id, {"effect": effect, "status": status, "attempt": attempt}, now, actor
             )
 
     def complete_execution(
-        self, run_id: uuid.UUID, claim_id: uuid.UUID, *, binding_hash: str, needs_coupon: bool
+        self,
+        run_id: uuid.UUID,
+        claim_id: uuid.UUID,
+        *,
+        binding_hash: str,
+        needs_coupon: bool,
+        actor: str,
     ) -> Run:
         """Complete only after every required effect has a confirmed result."""
         now = datetime.now(UTC)
@@ -1482,7 +1500,7 @@ class RunRepository:
                     run_id=run_id,
                     from_state=RunState.EXECUTING.value,
                     to_state=RunState.COMPLETED.value,
-                    actor="worker",
+                    actor=actor,
                     detail={"effects": sorted(required)},
                     at=now,
                 )
@@ -1509,14 +1527,14 @@ class RunRepository:
 
     @staticmethod
     def _execution_event(
-        conn: sa.Connection, run_id: uuid.UUID, detail: dict[str, Any], now: datetime
+        conn: sa.Connection, run_id: uuid.UUID, detail: dict[str, Any], now: datetime, actor: str
     ) -> None:
         conn.execute(
             run_events.insert().values(
                 run_id=run_id,
                 from_state=RunState.EXECUTING.value,
                 to_state=RunState.EXECUTING.value,
-                actor="worker",
+                actor=actor,
                 detail=detail,
                 at=now,
             )

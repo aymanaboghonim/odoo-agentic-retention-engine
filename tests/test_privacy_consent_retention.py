@@ -226,6 +226,7 @@ class Erp:
             self.coupons,
             Unused(),
             ExecutionSettings(False, retries, erp_enabled=True),
+            actor="test",
             erp=ErpExecution(PRIVACY, allowlist, self.recipients, self.loyalty, self.contact),
         )
 
@@ -1275,6 +1276,7 @@ class FakeLive:
             self.coupons,
             Unused(),
             ExecutionSettings(False, erp_enabled=True),
+            actor=erp_cli.OPERATOR_ACTOR,
             erp=ErpExecution(PRIVACY, ALLOW, self.recipients, lambda: None, ANY_HOUR),
             runtime=self.runtime,
         )
@@ -1334,6 +1336,10 @@ def test_fixed_erp_proposal_previews_and_dispatches_only_after_exact_confirmatio
     assert NAME not in stored and EMAIL not in stored
     assert json.dumps("{{PII_NAME_1}}") in stored or "{{PII_NAME_1}}" in stored
     assert RunRepository(fake.engine).get_run(run_id).state is RunState.COMPLETED
+    # #221: from the proposal to the send, the audit trail names the operator CLI.
+    created, *rest = RunRepository(fake.engine).get_events(run_id)
+    assert created.to_state is RunState.RECEIVED
+    assert {event.actor for event in rest} == {"erp-operator"}
 
 
 def test_show_reports_privacy_refusal_without_pii(

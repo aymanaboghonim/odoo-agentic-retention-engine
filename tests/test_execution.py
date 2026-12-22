@@ -4,6 +4,7 @@ import json
 import os
 import uuid
 from collections.abc import Callable, Iterator
+from contextlib import nullcontext
 from dataclasses import asdict, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -206,6 +207,7 @@ def _service(
     dispatcher: Dispatcher,
     *,
     retries: int = 1,
+    actor: str = "test",
 ) -> ExecutionService:
     return ExecutionService(
         engine,
@@ -214,6 +216,7 @@ def _service(
         coupons,
         dispatcher,
         ExecutionSettings(synthetic_only=True, max_known_not_sent_attempts=retries),
+        actor=actor,
     )
 
 
@@ -330,6 +333,51 @@ def test_missing_human_approval_has_no_side_effect(db: sa.Engine) -> None:
         assert RunRepository(db).get_run(run_id).state is RunState.AWAITING_APPROVAL
     finally:
         _clean(db, run_id)
+
+
+@pytest.mark.parametrize("actor", ["worker", "erp-operator"])
+def test_execution_events_name_who_started_it(db: sa.Engine, actor: str) -> None:
+    """EX-11 (#221): success, rejection and failure events all carry the caller's actor."""
+    repo = RunRepository(db)
+    for case, last in (
+        ("sent", RunState.COMPLETED),
+        ("cart changed", RunState.REJECTED),
+        ("not sent", RunState.FAILED),
+    ):
+        run_id, gate, cart = _create_run(db, discount="12")
+        before = len(repo.get_events(run_id))
+        carts, dispatcher = Carts(cart), Dispatcher()
+        if case == "cart changed":
+            carts.change_after = 1
+        if case == "not sent":
+            dispatcher.failures = [KnownNotSent("refused")]
+        try:
+            service = _service(db, gate, carts, Coupons(), dispatcher, actor=actor)
+            with nullcontext() if case == "sent" else pytest.raises(ExecutionError):
+                service.execute(
+                    run_id,
+                    destination=TestDestination(
+                        "mailpit", MAILPIT_REVIEW_RECIPIENT, confirmed=True
+                    ),
+                )
+            events = repo.get_events(run_id)[before:]
+            assert events[-1].to_state is last
+            assert {event.actor for event in events} == {actor}
+        finally:
+            _clean(db, run_id)
+
+
+def test_execution_without_an_actor_is_refused(db: sa.Engine) -> None:
+    with pytest.raises(ValueError, match="actor"):
+        ExecutionService(
+            db,
+            Carts(_cart()),
+            _gate(),
+            Coupons(),
+            Dispatcher(),
+            ExecutionSettings(synthetic_only=True),
+            actor=" ",
+        )
 
 
 def test_changed_cart_is_rejected_before_claim_or_effect(db: sa.Engine) -> None:

@@ -280,7 +280,9 @@ def service(
     scenario: tuple[sa.Engine, uuid.UUID, Carts, Gate], effects: Effects
 ) -> ExecutionService:
     engine, _, carts, gate = scenario
-    return ExecutionService(engine, carts, gate, effects, effects, ExecutionSettings(True))
+    return ExecutionService(
+        engine, carts, gate, effects, effects, ExecutionSettings(True), actor="test"
+    )
 
 
 @pytest.mark.parametrize(

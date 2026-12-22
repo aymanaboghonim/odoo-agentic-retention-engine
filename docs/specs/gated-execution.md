@@ -79,6 +79,7 @@ evaluation remain in #68 and #69.
 | EX-8 | The aggregate live-model estimate cannot exceed the owner ceiling, including concurrent or uncertain requests. | `test_live_review_aggregate_budget` |
 | EX-9 | CI is hermetic; live bilingual Telegram and Mailpit review is separately authorized and owner-confirmed. | `make ci`, `test_review_cli_has_separate_operator_steps` |
 | EX-10 | The approved message language is bound to the proposal; Mailpit's subject uses that language and is shown before dispatch confirmation. | `test_channel_dispatcher_uses_confirmed_target_and_localized_subject`, `test_review_preview_shows_localized_mailpit_subject_before_message`, proposal fingerprint |
+| EX-11 | Every run event of an execution names who started it (`erp-operator` for the CLI); an execution without a named actor is refused (#221). | `test_execution_events_name_who_started_it`, `test_execution_without_an_actor_is_refused`, `test_fixed_erp_proposal_previews_and_dispatches_only_after_exact_confirmation` |
 
 ## Behavior
 

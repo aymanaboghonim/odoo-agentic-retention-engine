@@ -330,6 +330,7 @@ class Run:
                 Coupons(),
                 Dispatcher(),
                 ExecutionSettings(False, 1, erp_enabled=True),
+                actor="test",
                 erp=ErpExecution(PRIVACY, ALLOW, Recipients(), lambda: None, ANY_HOUR),
             ).execute_erp(self.run_id)
         else:
@@ -340,6 +341,7 @@ class Run:
                 Coupons(),
                 Dispatcher(),
                 ExecutionSettings(synthetic_only=True, max_known_not_sent_attempts=1),
+                actor="test",
             ).execute(
                 self.run_id,
                 destination=TestDestination("mailpit", MAILPIT_REVIEW_RECIPIENT, confirmed=True),

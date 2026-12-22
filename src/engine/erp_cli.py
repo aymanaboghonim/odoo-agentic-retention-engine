@@ -56,6 +56,8 @@ from engine.runs import RunState
 from engine.runtime_state import EngineHalted, RuntimeGuard, RuntimeStateRepository
 
 Channel = Literal["telegram", "mailpit"]
+# #221: the audit actor of every run event that this CLI starts.
+OPERATOR_ACTOR = "erp-operator"
 # Fixed templates use only the always-issued name token; rehydrated at dispatch.
 FIXED_MESSAGES: Mapping[str, str] = {
     "en": "Hello {{PII_NAME_1}}, your cart is still waiting for you.",
@@ -127,6 +129,7 @@ class _Live:
             OdooCouponCreator(JsonTwoClient(self.odoo)),
             _NoSyntheticDispatch(),
             settings,
+            actor=OPERATOR_ACTOR,
             runtime=self.runtime,
             erp=ErpExecution(
                 self.privacy,
@@ -201,14 +204,14 @@ def _fixed_proposal(
         (RunState.VALIDATING_INPUT, RunState.LOADING_CONTEXT),
         (RunState.LOADING_CONTEXT, RunState.GENERATING_PROPOSAL),
     ):
-        repo.transition(run_id, previous, current, actor="erp-operator")
+        repo.transition(run_id, previous, current, actor=OPERATOR_ACTOR)
     categories = {line.category for line in cart.lines}
     if len(categories) != 1:
-        repo.fail(run_id, reason="fixed_proposal_requires_single_category", actor="erp-operator")
+        repo.fail(run_id, reason="fixed_proposal_requires_single_category", actor=OPERATOR_ACTOR)
         raise ValueError("fixed ERP proposal requires a single-category cart")
     tokenizer = PiiTokenizer.for_cart(cart)
     if "{{PII_NAME_1}}" not in tokenizer.issued():
-        repo.fail(run_id, reason="fixed_proposal_requires_name", actor="erp-operator")
+        repo.fail(run_id, reason="fixed_proposal_requires_name", actor=OPERATOR_ACTOR)
         raise ValueError("fixed ERP proposal requires a customer name in Odoo")
     gate = live.gate()
     total, cost = cart_to_proposal_inputs(cart)
@@ -238,11 +241,14 @@ def _fixed_proposal(
         fingerprint=offer.fingerprint(),
         proposal=record,
         gate_result=as_dict(decision),
+        actor=OPERATOR_ACTOR,
     )
     if decision.outcome is Outcome.REJECT:
-        repo.transition(run_id, RunState.EVALUATING_POLICY, RunState.REJECTED, actor="erp-operator")
+        repo.transition(run_id, RunState.EVALUATING_POLICY, RunState.REJECTED, actor=OPERATOR_ACTOR)
     elif decision.outcome is Outcome.NEEDS_APPROVAL:
-        repo.request_approval(run_id, gate, ttl=approval_ttl_from_env(live.env))
+        repo.request_approval(
+            run_id, gate, ttl=approval_ttl_from_env(live.env), actor=OPERATOR_ACTOR
+        )
 
 
 class _LazyProvider:
