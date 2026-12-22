@@ -682,6 +682,21 @@ def test_synthetic_mode_and_budget_are_required() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    "message", ["Pay at https://pay-now.invalid today.", "Use SAVE20 at checkout."]
+)
+def test_link_or_code_in_model_text_fails_the_run(
+    db: sa.Engine, run_id: uuid.UUID, message: str
+) -> None:
+    """AP-13 (#286)."""
+    provider = FakeProvider()
+    answer = {**json.loads(provider.result.text), "customer_message": message}
+    provider.result = ProviderResult(json.dumps(answer), 10, 20, True)
+    with pytest.raises(ProposalError, match="link or a code"):
+        generate(service(db, provider), run_id, "Is my cart ready?")
+    assert "link or a code" in cast(str, RunRepository(db).get_run(run_id).failure_reason)
+
+
 def test_detected_contact_identifier_prevents_call(db: sa.Engine, run_id: uuid.UUID) -> None:
     provider = FakeProvider()
     with pytest.raises(ProposalError, match="contact identifier"):

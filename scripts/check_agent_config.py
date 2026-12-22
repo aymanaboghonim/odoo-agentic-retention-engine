@@ -10,6 +10,8 @@ from pathlib import Path
 
 MAX_LISTING_CHARS = 1536  # F-060: description + when_to_use is truncated at this length
 MAX_SKILL_LINES = 500  # F-060: keep SKILL.md under 500 lines
+READ_TOOLS = {"Read", "Glob", "Grep"}  # ADR-0045: a custom agent can only read
+AGENT_EXTRAS = ("hooks", "mcpServers", "permissionMode")  # F-117: these add rights
 REQUIRED_DENY = ("Read(./.env)", "Read(./.env.local)", "Read(./secrets/**)")
 
 
@@ -37,8 +39,33 @@ def _agents_skill_names(agents: str) -> set[str]:
     return set(re.findall(r"^- `([a-z0-9-]+)`:", section, re.MULTILINE))
 
 
-def check(root: Path) -> list[str]:
+def _check_agents(root: Path) -> list[str]:
     errors: list[str] = []
+    for path in sorted((root / ".claude" / "agents").rglob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        fields = _frontmatter(text)
+        if fields is None:
+            errors.append(f"agent {path.stem}: needs frontmatter starting on line 1 with ---")
+            continue
+        if fields.get("name") != path.stem:
+            errors.append(f"agent {path.stem}: frontmatter name must equal the file name")
+        if not fields.get("description"):
+            errors.append(f"agent {path.stem}: frontmatter description is empty")
+        # F-117: without a one-line list the agent would inherit every tool.
+        tools = {tool.strip() for tool in fields.get("tools", "").split(",")}
+        if not tools <= READ_TOOLS:
+            errors.append(f"agent {path.stem}: tools must be a list from {sorted(READ_TOOLS)}")
+        for extra in AGENT_EXTRAS:
+            if extra in fields:
+                errors.append(f"agent {path.stem}: may not set {extra}")
+        skills = (root / ".claude" / "skills").glob("*/SKILL.md")
+        if not any(f"`{path.stem}`" in skill.read_text(encoding="utf-8") for skill in skills):
+            errors.append(f"agent {path.stem}: no skill says when to start it")
+    return errors
+
+
+def check(root: Path) -> list[str]:
+    errors = _check_agents(root)
     if (root / ".github" / "skills").exists():
         errors.append(".github/skills/ must not exist; skills live in .claude/skills/")
 

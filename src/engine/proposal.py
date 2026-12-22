@@ -23,7 +23,7 @@ from engine.odoo import (
     cart_to_proposal_inputs,
     coupon_days_from_env,
 )
-from engine.policy import Gate, OfferProposal, Outcome, as_dict
+from engine.policy import Gate, OfferProposal, Outcome, as_dict, message_link_or_code
 from engine.privacy import ContactSearch, PiiTokenizer, PrivacyError, has_unknown_tokens
 from engine.proposal_budget import (
     BudgetError,
@@ -151,6 +151,7 @@ PROVIDER_FAILURE_REASONS: frozenset[str] = frozenset(
         "provider response incomplete",
         "provider output contains customer identity",
         "provider output contains an unknown PII token",
+        "provider output contains a link or a code",
         "provider output contains a contact identifier",
         "price claim does not match the cart",
         "invalid discount type",
@@ -590,6 +591,13 @@ class ProposalService:
                     raise ProposalError("provider output contains customer identity")
                 if contacts.search(message):
                     raise ProposalError("provider output contains a contact identifier")
+                # #286: the system adds the coupon code itself. The shop's own words may stay,
+                # and so may an order number from the request ("not cart S00099").
+                orders = [m.group(0) for m in re.finditer(rf"\b{ORDER_NAME.pattern}\b", query)]
+                own = (_masked_reference(cart, tokenizer) or "", *tokenizer.issued(), *orders)
+                names = (_clean(line.name, tokenizer) for line in cart.lines)
+                if message_link_or_code(message, (*own, *names)):
+                    raise ProposalError("provider output contains a link or a code")
             if answer["price_claim"] is not None and (
                 answer["price_claim"] != total or answer["currency"] != cart.currency
             ):

@@ -45,6 +45,12 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+      - id: workflow-security
+        name: check the security rules of every workflow
+        entry: uv run --no-sync python scripts/check_workflow_security.py
+        language: system
+        pass_filenames: false
+        always_run: true
       - id: check-links-offline
         name: check local Markdown links (offline)
         entry: bash scripts/check_links.sh
