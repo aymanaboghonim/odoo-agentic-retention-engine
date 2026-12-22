@@ -26,7 +26,7 @@ flowchart TB
         cust(["<b>Customer</b><br/>[Person]<br/>left a cart behind"])
         eng["<b>AI Retention Engine</b><br/>[Software system]<br/>proposes and sends<br/>gated cart reminders"]
         idp["<b>Amazon Cognito</b><br/>[External system]<br/>operator sign-in"]
-        llm["<b>OpenAI</b><br/>[External system]<br/>drafts the message"]
+        llm["<b>LLM provider</b><br/>[External system]<br/>Anthropic or OpenAI<br/>drafts the message"]
         obs["<b>Grafana Cloud</b><br/>[External system]<br/>observability"]
         mail["<b>Mailpit</b><br/>[External system]<br/>receives test email"]
         tg["<b>Telegram</b><br/>[External system]<br/>delivers to the customer"]
@@ -83,7 +83,7 @@ flowchart TB
         op(["<b>Marketing operator</b><br/>[Person]"])
         cli["<b>Operator CLI</b><br/>[Container: Python]<br/>proposes and executes one run"]
         db[("<b>Engine database</b><br/>[Container: PostgreSQL, pgvector]<br/>runs, audit, budget, policies")]
-        llm["<b>OpenAI</b><br/>[External system]"]
+        llm["<b>LLM provider</b><br/>[External system]<br/>Anthropic or OpenAI"]
         odoo["<b>Odoo 19</b><br/>[External system]<br/>shop and its database"]
         tg["<b>Telegram</b><br/>[External system]"]
         mail["<b>Mailpit</b><br/>[External system]"]
@@ -164,7 +164,7 @@ flowchart TB
 | :-- | :-- |
 | Operator CLI | Searches policies and stores proposals, claims and effects (engine database). Reads carts with a read-only role and creates coupons (Odoo). |
 | Approval API | Records decisions. It never reaches Odoo, the channels or the model (BND-1). |
-| Worker | Creates runs, expires approvals, sets the fallback state, stores resolutions. Scans carts with a read-only role, checks coupons, and deactivates proven orphans (Odoo). Searches mail evidence by Message-ID. It does not call Telegram or the model. |
+| Worker | Creates runs, expires approvals, sets the fallback state, stores resolutions. Scans carts with a read-only role, checks coupons, and deactivates proven orphans (Odoo). Searches mail evidence by Message-ID. It never calls Telegram. With `WORKER_RUNS=off` it does not call the model, create coupons or send; with `propose` it calls the model, and with `execute` it also creates coupons and sends email. |
 
 All three applications export to Grafana Cloud and, until #195, Langfuse. Telemetry is left out of the C2 diagrams to keep them readable ([deployment](#deployment-aws-mvp)).
 
@@ -203,7 +203,7 @@ flowchart TB
         subgraph s2["Draft and check"]
             direction LR
             d["<b>4 proposal_budget</b><br/>[Component]<br/>reserves cost, engine DB"]
-            e["<b>5 proposal_provider</b><br/>[Component]<br/>LLM adapter, calls OpenAI"]
+            e["<b>5 proposal_provider</b><br/>[Component]<br/>LLM adapter, calls the provider"]
             f["<b>6 policy</b><br/>[Component]<br/>safety gate"]
             d --> e --> f
         end
@@ -335,7 +335,7 @@ flowchart TB
     class main,legend boundary
 ```
 
-In synthetic mode `SyntheticCartScanner` takes the place of `ErpCartScanner`. `reconcile_stage` runs every `RECONCILE_INTERVAL_MINUTES`; it can also deactivate a proven orphan coupon in Odoo. With `WORKER_RUNS=propose` or `execute`, `worker_runs` also closes interrupted runs, sends and proposes in each pass, before the scan ([ADR-0041](../adr/0041-worker-sends-what-the-gate-allows.md), [spec](../specs/worker-execution.md)). The diagram shows `off`.
+In synthetic mode `SyntheticCartScanner` takes the place of `ErpCartScanner`. `reconcile_stage` runs every `RECONCILE_INTERVAL_MINUTES`; it can also deactivate a proven orphan coupon in Odoo. With `WORKER_RUNS=propose` or `execute`, `worker_runs` also closes interrupted runs, sends and proposes in each pass, before the scan ([ADR-0041](../adr/0041-worker-sends-what-the-gate-allows.md), [spec](../specs/worker-execution.md)). The diagram shows `off`. In ERP mode the worker also ends waiting runs whose cart changed.
 
 ## Deployment: AWS MVP
 
@@ -420,7 +420,7 @@ flowchart TB
             svc["<b>Local services</b><br/>[Containers]<br/>engine-db, odoo, odoo-db, mailpit"]
             cli & wk & al --> svc
         end
-        llm["<b>OpenAI, Telegram</b><br/>[External systems]"]
+        llm["<b>LLM provider, Telegram</b><br/>[External systems]"]
         gr["<b>Grafana Cloud</b><br/>[External system]"]
         op -- "[IAM]" --> ssm
         ssm -- "docker exec" --> cli
@@ -509,5 +509,5 @@ After the MVP, see the [STATUS roadmap](../STATUS.md). Whatever plans an action,
 - Odoo remains the system of record. The engine reads its database and uses the Odoo API for state changes; AI-owned state is stored separately ([ADR-0001](../adr/0001-odoo-system-of-record-and-ai-database.md)).
 - The API, the worker and the operator CLI are entrypoints in one modular monolith ([ADR-0002](../adr/0002-modular-monolith.md)). The worker proposes and executes when `WORKER_RUNS` allows it ([ADR-0041](../adr/0041-worker-sends-what-the-gate-allows.md)); the CLI stays for supervised sends and as break-glass ([ADR-0039](../adr/0039-operator-started-execution-in-the-mvp.md)). Scheduled jobs are used instead of a streaming platform ([ADR-0004](../adr/0004-batch-over-streaming.md)).
 - The retrieval store is PostgreSQL full-text search plus `pgvector` ([ADR-0015](../adr/0015-postgresql-retrieval-store.md)); its scope is [ADR-0038](../adr/0038-retrieval-scope-policy-grounding-now-replies-next.md).
-- The default model is Claude Haiku 5.5 at `low` effort, with `gpt-6-luna` as the backup ([ADR-0044](../adr/0044-claude-haiku-is-the-default-model.md)), behind a provider-neutral port ([ADR-0003](../adr/0003-llm-interface-and-model-selection.md)). `LLM_PROFILE` picks between the released profiles ([ADR-0043](../adr/0043-llm-profiles-one-setting-picks-the-model.md)). Only synthetic data may be sent to cloud services; the telemetry data rule is in [ADR-0029](../adr/0029-observability-topology-and-telemetry-data-rule.md).
+- The default model is Claude Haiku 5.5 at `low` effort, with `gpt-6-luna` as the backup ([ADR-0044](../adr/0044-claude-haiku-is-the-default-model.md)), behind a provider-neutral port ([ADR-0003](../adr/0003-llm-interface-and-model-selection.md)). `LLM_PROFILE` picks between the released profiles ([ADR-0043](../adr/0043-llm-profiles-one-setting-picks-the-model.md)); the AWS configuration stays on Luna `low` until #280. Only synthetic data may be sent to cloud services; the telemetry data rule is in [ADR-0029](../adr/0029-observability-topology-and-telemetry-data-rule.md).
 - Module boundaries are checked in CI (`scripts/check_import_boundaries.py`, [ADR-0028](../adr/0028-explicit-run-state-machine-instead-of-langgraph.md)).

@@ -30,7 +30,7 @@ in the operator shell:
 ```sh
 mkdir -p evals/poc2/results
 set -a
-. "$HOME/.config/waddih/.env"
+# export the provider key first; it never goes into the project .env
 set +a
 bash scripts/poc2_evaluation.sh smoke preflight
 ```

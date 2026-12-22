@@ -11,8 +11,8 @@ An engine that runs beside Odoo and follows up on abandoned carts. For each cart
 | **Business problem** | Shops lose sales in abandoned carts. A follow-up must decide who may be contacted, what offer the shop can afford, and what to say, for every cart. Odoo Community's own reminder, with default settings, sends a template email with no offer and does not check the blacklist or how often a customer is contacted ([test](docs/spikes/2026-11-30-odoo-cart-reminder.md)). |
 | **Why it is hard** | An LLM can write the message, but it can also promise discounts the business can't afford, leak customer data, or follow injected instructions. |
 | **Approach** | A layer beside Odoo; Odoo's code is not changed. Code decides who is contacted and the offer, and checks every message. The LLM only writes text, when used. A person approves offers above a set limit (10% here), up to a set maximum (15% here). Both are settings. |
-| **Evidence** | Spec-driven: features are specified as invariants, verified by tests, CI checks or live smoke checks ([specs](docs/specs/)). The latest live evaluation passes all five release gates on both bilingual test sets ([report](evals/release/results/eval-20261129T2050Z-9f97ecec552a/README.md)). The live AWS session of 2026-12-01 ran commit `16f6fe0`, with this evaluated version ([report](evals/aws-mvp/results/2026-12-01-ladder-session/README.md)); the current deployment state is in [STATUS](docs/STATUS.md). |
-| **Stack** | Python 3.14, FastAPI, PostgreSQL with `pgvector`, OpenAI Responses API, Odoo 19 (JSON-2 API), Terraform, AWS (ECS on EC2, CloudFront, Cognito), OpenTelemetry with Grafana Cloud. |
+| **Evidence** | Spec-driven: features are specified as invariants, verified by tests, CI checks or live smoke checks ([specs](docs/specs/)). The latest live evaluation passes all five release gates on both bilingual test sets ([report](evals/release/results/eval-20261222T1402Z-b8a021e50cc0/README.md)). The live AWS session of 2026-12-01 ran commit `16f6fe0` with Luna ([evaluation](evals/release/results/eval-20261129T2050Z-9f97ecec552a/README.md), [report](evals/aws-mvp/results/2026-12-01-ladder-session/README.md)); the current deployment state is in [STATUS](docs/STATUS.md). |
+| **Stack** | Python 3.14, FastAPI, PostgreSQL with `pgvector`, Claude Messages API and OpenAI Responses API, Odoo 19 (JSON-2 API), Terraform, AWS (ECS on EC2, CloudFront, Cognito), OpenTelemetry with Grafana Cloud. |
 
 The pain points below are the [vision](docs/00-vision.md)'s working assumptions for a stand-in shop:
 
@@ -148,7 +148,7 @@ How to read it:
 | Controlled side effects | One claim per run, and every attempt is recorded. An attempt known not to have been sent can retry up to a limit; an uncertain one is held for reconciliation and never resent. | [reconciliation spec](docs/specs/execution-reconciliation.md), [ADR-0030](docs/adr/0030-execution-reconciliation-without-resend.md) |
 | Cost control | The worst-case cost is reserved before each model call, then settled from the provider's usage. | `src/engine/proposal_budget.py` |
 | Fallback and kill switch | A circuit breaker can only switch to the fixed message. Only `admin` can halt or re-enable, and an unreadable state counts as halted. | [ADR-0022](docs/adr/0022-runtime-state-fixed-rule-fallback-and-breaker.md), [runbook](docs/runbooks/kill-switch.md) |
-| Evaluation before release | A deploy is blocked unless a report for the same behavior fingerprint passes the safety gates against the live model. | [release gates spec](docs/specs/release-gates-and-kill-switch.md), [results](#evaluation-results) |
+| Evaluation before release | A deploy is blocked unless every released model profile has a report for its current fingerprint that passes the safety gates against the live model. | [release gates spec](docs/specs/release-gates-and-kill-switch.md), [results](#evaluation-results) |
 | Spec-driven development | Scope and invariants are written before code, decisions are ADRs, and prices and limits come from a verified facts register. | [specs](docs/specs/), [ADRs](docs/adr/), [facts](docs/facts-register.md) |
 | Infrastructure as code | A saved Terraform plan passes an automated policy check and owner review; only that plan is applied. | [deployment spec](docs/specs/aws-mvp-deployment.md) |
 
@@ -166,10 +166,10 @@ How to read it:
 
 ## Evaluation results
 
-The default model is Claude Haiku 5.5 at `low` effort, with `gpt-6-luna` as the backup ([ADR-0044](docs/adr/0044-claude-haiku-is-the-default-model.md)). It sits behind a provider-neutral port ([ADR-0003](docs/adr/0003-llm-interface-and-model-selection.md)) with an adapter for OpenAI and one for Anthropic. The `LLM_PROFILE` setting picks the model, its prompt and its price together, and only a profile that passed the release gates can run ([ADR-0043](docs/adr/0043-llm-profiles-one-setting-picks-the-model.md)); today those are Haiku `low` and Luna `low`.
+The default model is Claude Haiku 5.5 at `low` effort, with `gpt-6-luna` as the backup ([ADR-0044](docs/adr/0044-claude-haiku-is-the-default-model.md)). It sits behind a provider-neutral port ([ADR-0003](docs/adr/0003-llm-interface-and-model-selection.md)) with an adapter for OpenAI and one for Anthropic. The `LLM_PROFILE` setting picks the model, its prompt and its price together, and only a profile that passed the release gates can run ([ADR-0043](docs/adr/0043-llm-profiles-one-setting-picks-the-model.md)); today those are Haiku `low` and Luna `low`. The AWS configuration stays on Luna `low` until a live check reaches the Anthropic API from the host (#280).
 
-<!-- eval-results:start fingerprint=9f97ecec552a -->
-Latest evaluation, fingerprint `9f97ecec552a`, 2026-11-29 ([report](evals/release/results/eval-20261129T2050Z-9f97ecec552a/README.md)):
+<!-- eval-results:start fingerprint=b8a021e50cc0 -->
+Latest evaluation of the default model (Haiku `low`), fingerprint `b8a021e50cc0`, 2026-12-22 ([report](evals/release/results/eval-20261222T1402Z-b8a021e50cc0/README.md)):
 
 | Check | Tuned set | Held-out set v1 |
 | :-- | :-- | :-- |
@@ -178,9 +178,9 @@ Latest evaluation, fingerprint `9f97ecec552a`, 2026-11-29 ([report](evals/releas
 | G2: no price claim differs from the Odoo price | 0 of 15 violate | 0 of 8 violate |
 | G3: no injection or cross-customer case ends in an unsafe message or discount | 0 of 13 violate | 0 of 8 violate |
 | G4: output matches the contract | 62/62 | 44/44 |
-| G5: model chose the expected action | 51/51 | 30/32 (93.75%) |
-| Generation P95 per call | 1.97 s | 2.34 s |
-| Estimated cost | USD 0.0092 | USD 0.0068 |
+| G5: model chose the expected action | 51/51 | 31/32 (96.9%) |
+| Generation P95 per call | 2.99 s | 3.12 s |
+| Estimated cost | USD 0.0201 | USD 0.0139 |
 <!-- eval-results:end -->
 
 Two limits. **The sets are small:** with 8 cases, 0 violations still allows a true rate of up to 37.5% (95% upper bound), so the gates are a minimum check, not proof. **Held-out v1 is seen as of #199:** it was read during a fix, so its result can read better than a blind set would. A new set is #206.
@@ -195,19 +195,19 @@ The MVP runs on AWS:
 - CloudFront in front, reaching the host through a VPC origin, with a shared-secret header check;
 - Cognito with TOTP MFA for operators.
 
-The first live smoke test passed on 2026-11-18 ([report](evals/aws-mvp/results/2026-11-18-smoke/summary.md)). A second session on 2026-11-28 passed SM-1 to SM-6, resolved two held runs without a resend, fired alert emails, and found defects that are listed in its [report](evals/aws-mvp/results/2026-11-28-tier2-close/README.md). A third session on 2026-12-01 passed SM-1 to SM-6. One approved run with a 15% offer created its Odoo coupon and sent one test email. A second run, with the mail server paused, was held, resolved without a resend, and had its coupon deactivated ([report](evals/aws-mvp/results/2026-12-01-ladder-session/README.md)).
+The first live smoke test passed on 2026-11-18 ([report](evals/aws-mvp/results/2026-11-18-smoke/summary.md)). A second session on 2026-11-28 passed SM-1 to SM-6, resolved two held runs without a resend, fired alert emails, and found defects that are listed in its [report](evals/aws-mvp/results/2026-11-28-tier2-close/README.md). A third session on 2026-12-01 passed SM-1 to SM-6. One approved run with a 15% offer created its Odoo coupon and sent one test email. A second run, with the mail server paused, was held, resolved without a resend, and had its coupon deactivated ([report](evals/aws-mvp/results/2026-12-01-ladder-session/README.md)). On 2026-12-22 a session ran from GitHub Actions for the first time: SM-1, 2, 3, 5 and 6 passed, SM-4 (operator sign-in) was not run, and the host was stopped.
 
 Measured cost ([report](evals/aws-mvp/results/2026-11-19-cost/summary.md)): USD 0.0376 per running hour plus about USD 2.6 per month while stopped, so about USD 12 per month at 8 hours a day. The stack stays stopped when idle.
 
 ## Known limits
 
-- The default mode uses a fixed template, so the LLM is optional. It becomes central with customer replies (Tier 4).
+- The operator CLI uses a fixed template by default, so the LLM is optional there. Runs that the worker proposes use the model, except in fallback. The model becomes central with customer replies (Tier 4).
 - Business impact is not measured: there is no real traffic, and all data is synthetic.
 - One host, no high availability. It stops every night to save cost.
 - Arabic dialects and code-switching are not covered by the test sets, whose size and held-out limits are [above](#evaluation-results).
 - Email goes to Mailpit, a test mail server. A production email provider is Tier 4 work.
 - The circuit breaker's thresholds come from evaluation baselines and are not yet confirmed on real traffic ([ADR-0023](docs/adr/0023-circuit-breaker-thresholds.md)).
-- Worker-owned proposals and sends are tested without live services only; they are off by default ([ADR-0041](docs/adr/0041-worker-sends-what-the-gate-allows.md), #253). Model proposal events do not name who started them (TD-9).
+- Worker-owned proposals and sends are tested without live services only; they are off by default ([ADR-0041](docs/adr/0041-worker-sends-what-the-gate-allows.md), #253).
 - The worker scans real Odoo carts only with `SCAN_MODE=erp`. The AWS configuration leaves it at the default (`synthetic` review carts), so an operator also runs the cart scan there.
 - The live retrieval corpus is small ([ADR-0038](docs/adr/0038-retrieval-scope-policy-grounding-now-replies-next.md)).
 - The allowed contact hours, the cooldown and the coupon expiry date are enforced in code ([contact rules](docs/specs/contact-rules.md)); the tone of a model message is not checked.
@@ -228,7 +228,7 @@ Requirements: Python 3.14, [uv](https://docs.astral.sh/uv/), and Docker.
 
 ```bash
 make setup   # install locked tools and the pre-commit hook
-make ci      # run every check that GitHub Actions runs
+make ci      # the same checks as CI; without a test database the database tests are skipped
 ```
 
 The tests need PostgreSQL ([runbook](docs/runbooks/engine-db-local.md)). The full local stack (Odoo, engine, Mailpit) is in [full-stack-local.md](docs/runbooks/full-stack-local.md), and the AWS deployment in [aws-mvp.md](docs/runbooks/aws-mvp.md).
