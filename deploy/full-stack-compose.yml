@@ -85,6 +85,8 @@ services:
       SCAN_MODE: ${SCAN_MODE:-}
       ERP_SCAN_CHANNEL: ${ERP_SCAN_CHANNEL:-}
       CAMPAIGN_COOLDOWN_DAYS: ${CAMPAIGN_COOLDOWN_DAYS:-}
+      # #232, PR-8: runs one cart may get when the earlier ones sent nothing; required in ERP scans.
+      CART_MAX_RUNS: ${CART_MAX_RUNS:-}
       # #87, ADR-0023: circuit breaker numbers from the measured release-gate baselines.
       RECONCILE_STALE_STARTED_MINUTES: ${RECONCILE_STALE_STARTED_MINUTES:-30}
       # #132: off locally by default (needs the Odoo API key, created after the first start).

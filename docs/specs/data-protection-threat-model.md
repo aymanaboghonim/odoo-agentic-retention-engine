@@ -52,6 +52,6 @@ These come from the original draft and are not decided or verified. None is a re
 - Data residency: required region and disaster-recovery location. [ADR-0007](../adr/0007-free-tier-observability.md) already notes that real GCC data needs a self-hosted or in-region option.
 - Retention period for transactions and interactions (the draft says five years, unverified).
 - Process for deletion on request, including AI database rows, vector chunks, checkpoints and traces.
-- Maximum steps per run, and the form of the idempotency key (the draft suggests customer, cart and date).
+- Maximum steps per run. The idempotency key is decided in #232: per cart and attempt, with a new attempt only when nothing went out (PR-8 in the [privacy spec](privacy-consent-retention.md)).
 - Whether an input classifier for prompt injection is needed in the POC, or whether TM-7 and TM-8 are enough.
 - How a customer is authenticated in a chat channel, which TM-3 and TM-4 depend on.
