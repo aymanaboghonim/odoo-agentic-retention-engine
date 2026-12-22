@@ -16,7 +16,8 @@ stack only in `.env` as `FULL_STACK_ODOO_API_KEY`. The named key is for the
 dedicated disposable Odoo database, expires after one year, and must not be
 copied to another Odoo instance. Do not print it, put it in a command-line
 argument, or commit it. The API key grants RPC access as the local Odoo
-administrator; the worker does not receive it.
+administrator. The worker container also receives it, and uses it only with
+`RECONCILE_STAGE=YES` (default `NO`).
 
 Set unique values for `FULL_STACK_ODOO_DB_PASSWORD`,
 `FULL_STACK_ODOO_RO_PASSWORD`, and `FULL_STACK_ENGINE_DB_PASSWORD`.
@@ -32,7 +33,9 @@ Optional (#165, #166): to run Grafana Alloy locally, set
 add `--profile observability`. Without the passwords no role is made and Alloy
 reports `pg_up` 0.
 
-Start the stack with one command:
+First create the local sign-in issuer ([approval-local.md](approval-local.md)) and set
+`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_ROLES_CLAIM` and `FULL_STACK_OIDC_DIR`. Compose
+does not start without them. Then start the stack with one command:
 
 ```sh
 docker compose --project-name poc68-isolated --env-file .env \
@@ -42,10 +45,10 @@ docker compose --project-name poc68-isolated --env-file .env \
 Odoo and Mailpit UIs bind only to loopback (`FULL_STACK_ODOO_PORT`, default
 18070; `FULL_STACK_MAILPIT_PORT`, default 18025). The engine DB, worker, and
 approval API have no published ports. The approval API remains bound to
-container loopback and uses its operator token. The internal service network has no external route. To expose the Odoo and
+container loopback and checks OIDC access tokens. The internal service network has no external route. To expose the Odoo and
 Mailpit UIs on loopback, both services also join a bridge network; Docker does
-not block their outbound traffic on that network. The proposal service alone
-joins the separately named provider-egress network. This Compose topology is
+not block their outbound traffic on that network. Only the proposal service,
+and Alloy when its profile is on, join the `egress` network. This Compose topology is
 for an isolated local development instance, not a network security boundary.
 The proposal service's model cache is mounted read-only and offline.
 Odoo's own cron threads are disabled in this synthetic stack.
@@ -94,14 +97,19 @@ progress and run records before requesting a proposal.
 Model generation is not part of startup, scanning, or fixture creation. It
 requires an explicit one-shot command, an API key in the process environment,
 the pinned local model cache (`FULL_STACK_MODEL_CACHE`), and a persisted
-aggregate budget. Set the approved live provider key in the shell without
-printing it; do not store it in the project `.env`. For example:
+aggregate budget. It also needs:
+
+- the policy index in the engine database ([policy-retrieval-local.md](policy-retrieval-local.md));
+- `FULL_STACK_PROPOSAL_REVIEW_ID=poc2-68-capacity`, `FULL_STACK_PROPOSAL_REVIEW_BUDGET_USD=1.00`
+  and the other `FULL_STACK_PROPOSAL_*` values in `.env.example`;
+- the `GATE_*` settings.
+
+Export the key of the active profile in the shell without printing it:
+`ANTHROPIC_API_KEY` by default, or `OPENAI_API_KEY` with `LLM_PROFILE=luna-low`. Do not
+store it in the project `.env`. Then load the project settings:
 
 ```sh
-set -a
-. "$HOME/.config/waddih/.env"
-. ./.env
-set +a
+set -a; . ./.env; set +a
 ```
 
 First obtain the `run_id` for the newly created fixture from the worker or
@@ -147,7 +155,7 @@ samples atomically; failed runs do not overwrite existing reports.
 
 ```sh
 mkdir -p evals/full-stack/results
-set -a; . "$HOME/.config/waddih/.env"; . ./.env; set +a
+set -a; . ./.env; set +a   # the provider key is already exported
 PYTHONPATH=src uv run --no-sync python scripts/full_stack_measure.py \
   --env-file .env \
   --output-dir evals/full-stack/results \

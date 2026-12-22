@@ -6,7 +6,7 @@ Rule: if it is not written in a file in this repo, it does not exist. Chat and a
 
 1. **Spec-driven.** Each feature has a short spec with invariants (things that must always be true) before code.
 2. **Mechanical gates over promises.** If a rule matters, a CI check enforces it.
-3. **CI-local parity.** `make ci` runs locally exactly what GitHub Actions runs.
+3. **CI-local parity.** `make ci` runs locally what GitHub Actions runs. Set `TEST_DATABASE_URL` and `REQUIRE_DB_TESTS=1`, or the database tests are skipped.
 4. **Risk-based testing.** Test money, data leaks, prompt injection, idempotency, and integration contracts. No dogmatic TDD. Behavioral tests are hermetic: they do not call live service APIs or paid LLMs. CI may download pinned development tools and container images.
 5. **Just-in-time planning.** Only the current milestone has detailed issues. Later phases stay as short checklists in STATUS.md.
 6. **Claude Code modes as roles, one skill set.** Claude Code is the working harness ([ADR-0021](adr/0021-claude-code-agent-harness.md)).
@@ -23,6 +23,7 @@ Rule: if it is not written in a file in this repo, it does not exist. Chat and a
 Add one only when it needs different tool permissions or a different job. Reviewer agents live in `.claude/agents/`, can only read, and are started by a skill ([ADR-0045](adr/0045-read-only-reviewer-agents.md)). `scripts/check_agent_config.py` enforces the read-only part.
 
 - `security-reviewer`, started by the `security-audit` skill: before a change to workflows, AWS roles, Terraform, secrets, sign-in, routes or sending.
+- `docs-reviewer`, started by the `docs-audit` skill: after a change to how the system runs or is set up, and before a release or a demo.
 
 Still deferred: a release agent that may run `gh` release commands. Revisit when a dedicated release workflow exists.
 
@@ -49,7 +50,7 @@ Still deferred: a release agent that may run `gh` release commands. Revisit when
 - Every commit message contains `Refs #<issue>`.
 - Every PR contains `Closes #<issue>`.
 - Releases are built from merged PRs. Artifacts are attached to the release.
-- Progress is tracked on a minimal GitHub Project v2 board with three Status values: Todo, In Progress, Done. Only issues are on the board; PRs are not (each PR has `Closes #N`). Phases are Milestones (POC-0 to POC-3). Review state is read from the PR, not the board.
+- Progress is tracked on a minimal GitHub Project v2 board with three Status values: Todo, In Progress, Done. Only issues are on the board; PRs are not (each PR has `Closes #N`). Phases are Milestones (POC-0 to POC-3, `MVP`, `Tier 3`, `Tier 4`). Review state is read from the PR, not the board.
 - Board automation uses GitHub built-in project workflows only, no custom Actions and no extra token:
   - new issues are auto-added with Status Todo (filter `is:issue`; existing items are not back-filled, add them by hand)
   - closed issue sets Done (a merged PR with `Closes #N` closes its issue)

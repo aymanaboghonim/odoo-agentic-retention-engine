@@ -1,12 +1,13 @@
 """Policy gate for the AWS MVP Terraform (spec: docs/specs/aws-mvp-deployment.md).
 
 Source mode (CI, no AWS credentials): parse every ``.tf`` file under the given roots
-and enforce INF-1..INF-6 on the configuration itself. Rules are written so that a
+and enforce INF-1..INF-6 and INF-10..INF-12 on the configuration itself. Rules are written so that a
 variable cannot hide a violation (for example, ingress may not use CIDR blocks at all).
 
 Plan mode (``scripts/tf_safe.sh``): read ``terraform show -json <plan>`` and enforce
 INF-7 (no replace or delete of a stateful resource unless ``--allow-replace`` names
-it) plus checks on resolved values. Exit 0 when clean, 1 on any violation, 2 on usage.
+it) plus checks on resolved values. It lists the changes a reviewer must read first.
+Exit 0 when clean, 1 on any violation, 2 on usage.
 """
 
 from __future__ import annotations
@@ -21,6 +22,10 @@ from pathlib import Path
 from typing import Any
 
 import hcl2
+
+# tf_safe.sh and check_terraform.sh start this file by its path, from any directory.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts import terraform_iam_rules as iam  # noqa: E402
 
 # INF-1: 1st-party AWS resource types this deployment may create. Anything else fails
 # closed until it is reviewed and added here (NAT, EIP, load balancers, RDS,
@@ -100,6 +105,36 @@ STATEFUL_RESOURCE_TYPES = frozenset(
 # distribution config, so the X-Origin-Verify value is in state whatever Terraform does.
 STATE_SECRET_EXCEPTIONS = frozenset({"random_password.origin_verify"})
 
+# INF-10: what a root may contain. A data source, a provisioner, a module or a provider can run
+# a program on the runner while it holds the credentials, before anyone has read the plan.
+ALLOWED_BLOCKS = frozenset(
+    {"terraform", "provider", "variable", "locals", "data", "resource", "output", "ephemeral"}
+)
+ALLOWED_PROVIDERS = frozenset({"hashicorp/aws", "hashicorp/random", "grafana/grafana"})
+ALLOWED_DATA_TYPES = frozenset(
+    {
+        "aws_cloudfront_cache_policy",
+        "aws_cloudfront_origin_request_policy",
+        "aws_ec2_managed_prefix_list",
+        "aws_iam_policy_document",
+        "aws_ssm_parameter",
+    }
+)
+ALLOWED_EPHEMERAL_TYPES = frozenset({"random_password"})
+
+# INF-12: the host paths Alloy reads (ADR-0033).
+ALLOWED_HOST_PATHS = frozenset({"/proc", "/sys"})
+
+# A person reads these changes first: they decide who can do what, and what runs.
+REVIEW_FIRST = (
+    "aws_iam_",
+    "aws_security_group",
+    "aws_vpc_security_group",
+    "aws_s3_bucket_policy",
+    "aws_ecs_task_definition",
+    "aws_instance",
+)
+
 ECS_AMI_PARAMETER_PREFIX = "/aws/service/ecs/optimized-ami/"
 STOP_INSTANCES_TARGET = "arn:aws:scheduler:::aws-sdk:ec2:stopInstances"
 OPEN_CIDRS = frozenset({"0.0.0.0/0", "::/0"})
@@ -138,6 +173,7 @@ class Config:
     data: list[Resource]
     aws_providers: list[dict[str, Any]] = field(default_factory=list)
     variable_defaults: dict[str, Any] = field(default_factory=dict)
+    structure: list[Violation] = field(default_factory=list)  # INF-10, found while loading
 
     def of_type(self, resource_type: str) -> list[Resource]:
         return [r for r in self.resources if r.type == resource_type]
@@ -173,7 +209,13 @@ def load_source(roots: Iterable[Path]) -> Config:
     data: list[Resource] = []
     providers: list[dict[str, Any]] = []
     defaults: dict[str, Any] = {}
+    structure: list[Violation] = []
     for root in roots:
+        for path in sorted(root.rglob("*.tf.json")):
+            if ".terraform" not in path.parts:
+                structure.append(
+                    Violation("INF-10", path.name, "write .tf files; JSON is not read")
+                )
         files = sorted(root.rglob("*.tf"))
         if not files:
             raise FileNotFoundError(f"no .tf files under {root}")
@@ -182,6 +224,7 @@ def load_source(roots: Iterable[Path]) -> Config:
                 continue
             with path.open(encoding="utf-8") as handle:
                 parsed = hcl2.load(handle, serialization_options=options)
+            structure += _inf10_blocks(path.name, parsed)
             resources.extend(_labelled(parsed.get("resource")))
             data.extend(_labelled(parsed.get("data")))
             for entry in _blocks(parsed.get("provider")):
@@ -190,7 +233,37 @@ def load_source(roots: Iterable[Path]) -> Config:
                 for name, body in entry.items():
                     if isinstance(body, dict) and "default" in body:
                         defaults[name] = body["default"]
-    return Config(resources, data, providers, defaults)
+    return Config(resources, data, providers, defaults, structure)
+
+
+def _inf10_blocks(name: str, parsed: dict[str, Any]) -> list[Violation]:
+    found = [
+        f"block {block} is not allowed"
+        for block in sorted(parsed)
+        if not block.startswith("__") and block not in ALLOWED_BLOCKS
+    ]
+    for settings in _blocks(parsed.get("terraform")):
+        for required in _blocks(settings.get("required_providers")):
+            for label, provider in required.items():
+                source = provider.get("source") if isinstance(provider, dict) else None
+                if not label.startswith("__") and source not in ALLOWED_PROVIDERS:
+                    found.append(f"provider {label} ({source}) is not reviewed")
+    for ephemeral in _labelled(parsed.get("ephemeral")):
+        if ephemeral.type not in ALLOWED_EPHEMERAL_TYPES:
+            found.append(f"ephemeral {ephemeral.address} is not reviewed")
+    return [Violation("INF-10", name, message) for message in found]
+
+
+def _find(value: Any, key: str) -> Iterator[Any]:
+    """Every value of `key`, at any depth (also inside a dynamic block)."""
+    if isinstance(value, dict):
+        for name, item in value.items():
+            if name == key:
+                yield item
+            yield from _find(item, key)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _find(item, key)
 
 
 def _ref(value: Any, kind: str) -> str | None:
@@ -237,7 +310,64 @@ def check_source(config: Config) -> list[Violation]:
     violations += _inf5_secrets(config)
     violations += _inf6_nightly_stop(config)
     violations += _inf7_account_pinned(config)
+    violations += _inf10_nothing_runs(config)
+    violations += _inf11_iam(config)
+    violations += _inf12_containers(config)
     return violations
+
+
+def _inf10_nothing_runs(config: Config) -> list[Violation]:
+    out = list(config.structure)
+    for data in config.data:
+        if data.type not in ALLOWED_DATA_TYPES:
+            out.append(Violation("INF-10", f"data.{data.address}", "data source is not reviewed"))
+    for resource in config.resources:
+        if any(True for _ in _find(resource.body, "provisioner")):
+            out.append(Violation("INF-10", resource.address, "a provisioner runs a program"))
+    return out
+
+
+def _inf11_iam(config: Config) -> list[Violation]:
+    out: list[Violation] = []
+    documents = {d.name: d for d in config.data_of_type("aws_iam_policy_document")}
+    trusted = {
+        _ref(role.body.get("assume_role_policy"), "data.aws_iam_policy_document")
+        for role in config.of_type("aws_iam_role")
+    }
+    for name, document in documents.items():
+        address = f"data.{document.address}"
+        for key in ("dynamic", "source_policy_documents", "override_policy_documents"):
+            if key in document.body:
+                out.append(Violation("INF-11", address, f"{key} hides statements; write them out"))
+        for problem in iam.problems(iam.from_document(document.body), trust=name in trusted):
+            out.append(Violation("INF-11", address, problem))
+    for kind, attribute in (
+        ("aws_iam_role", "assume_role_policy"),
+        ("aws_iam_role_policy", "policy"),
+        ("aws_iam_policy", "policy"),
+        ("aws_s3_bucket_policy", "policy"),
+    ):
+        for resource in config.of_type(kind):
+            if _ref(resource.body.get(attribute), "data.aws_iam_policy_document") not in documents:
+                message = f"{attribute} must be an aws_iam_policy_document in the same check"
+                out.append(Violation("INF-11", resource.address, message))
+    for role in config.of_type("aws_iam_role"):
+        for key in ("inline_policy", "managed_policy_arns", "dynamic"):
+            if key in role.body:
+                out.append(Violation("INF-11", role.address, f"{key}: use a policy resource"))
+    for attachment in config.of_type("aws_iam_role_policy_attachment"):
+        if attachment.body.get("policy_arn") not in iam.MANAGED_POLICIES:
+            out.append(Violation("INF-11", attachment.address, "managed policy is not reviewed"))
+    return out
+
+
+def _inf12_containers(config: Config) -> list[Violation]:
+    return [
+        Violation("INF-12", task.address, f"host path {path} is not reviewed")
+        for task in config.of_type("aws_ecs_task_definition")
+        for path in _find(task.body, "host_path")
+        if path not in ALLOWED_HOST_PATHS
+    ]
 
 
 def _inf7_account_pinned(config: Config) -> list[Violation]:
@@ -445,6 +575,8 @@ def check_plan(
         address = change.get("address", "?")
         resource_type = change.get("type", "")
         mode = change.get("mode", "managed")
+        if mode == "data" and resource_type not in ALLOWED_DATA_TYPES:
+            violations.append(Violation("INF-10", address, "data source is not reviewed"))
         if mode != "managed" or actions in (["no-op"], ["read"]):
             continue
         kind = "replace" if {"create", "delete"} <= set(actions) else "/".join(actions)
@@ -495,7 +627,49 @@ def _resolved_value_checks(address: str, resource_type: str, after: dict[str, An
     if resource_type == "aws_ssm_parameter" and after.get("type") == "SecureString":
         if after.get("value") not in (None, "") or after.get("insecure_value") not in (None, ""):
             out.append(Violation("INF-5", address, "SecureString value would be stored in state"))
+    if resource_type.startswith("aws_iam_") or resource_type == "aws_s3_bucket_policy":
+        out += [Violation("INF-11", address, p) for p in _resolved_iam_problems(after)]
+    if resource_type == "aws_ecs_task_definition":
+        out += [Violation("INF-12", address, p) for p in _resolved_container_problems(after)]
     return out
+
+
+def _resolved_iam_problems(after: dict[str, Any]) -> Iterator[str]:
+    """A value that is unknown until apply is absent here; source mode has checked it."""
+    policies = [after.get("policy")]
+    policies += [inline.get("policy") for inline in _blocks(after.get("inline_policy"))]
+    for policy in policies:
+        if policy:
+            yield from iam.problems(iam.from_json(policy))
+    if after.get("assume_role_policy"):
+        yield from iam.problems(iam.from_json(after["assume_role_policy"]), trust=True)
+    for arn in [after.get("policy_arn"), *(after.get("managed_policy_arns") or [])]:
+        if arn and arn not in iam.MANAGED_POLICIES:
+            yield f"managed policy {arn.rsplit('/', 1)[-1]} is not reviewed"
+
+
+def _resolved_container_problems(after: dict[str, Any]) -> Iterator[str]:
+    for path in _find(after.get("volume"), "host_path"):
+        if path and path not in ALLOWED_HOST_PATHS:
+            yield f"host path {path} is not reviewed"
+    for container in json.loads(after.get("container_definitions") or "[]"):
+        name = container.get("name")
+        if container.get("privileged"):
+            yield f"container {name} is privileged"
+        linux = container.get("linuxParameters") or {}
+        if (linux.get("capabilities") or {}).get("add") or linux.get("devices"):
+            yield f"container {name} adds capabilities or devices"
+
+
+def review_first(plan: dict[str, Any]) -> list[str]:
+    """Changes to rights, network and containers, by address only: the log can be public."""
+    return [
+        f"{'/'.join(change['change']['actions'])} {change['address']}"
+        for change in plan.get("resource_changes", [])
+        if change.get("type", "").startswith(REVIEW_FIRST)
+        and change.get("mode", "managed") == "managed"
+        and change["change"]["actions"] not in (["no-op"], ["read"])
+    ]
 
 
 # ---------------------------------------------------------------- CLI
@@ -522,6 +696,8 @@ def main(argv: list[str] | None = None) -> int:
         violations += plan_violations
         counts = ", ".join(f"{k}={v}" for k, v in sorted(summary.items())) or "no changes"
         print(f"plan: {counts}")
+        for line in review_first(plan):
+            print(f"REVIEW {line}")
     for violation in violations:
         print(f"FAIL {violation}")
     print("policy: OK" if not violations else f"policy: {len(violations)} violation(s)")
