@@ -13,7 +13,7 @@ Issue #96 (part B of #88). Design: [ADR-0019](../adr/0019-aws-ecs-on-ec2-cloud-r
 
 Design: [ADR-0042](../adr/0042-aws-session-from-github-actions.md). Setup, once (**owner**):
 
-1. In the repository settings, create the environment `aws-session`: required reviewer = the owner, "Prevent self-review" off, deployment branches = `main` only.
+1. In the repository settings, create the environment `aws-session`: required reviewer = the owner, "Prevent self-review" off, deployment branches = `main` only. Select *Save protection rules*, reload the page, and check that all three are still set.
 2. Apply the bootstrap root (step 1 of the deployment below, with a new SSO login). The plan must add one role, `aorte-mvp-gha-session`, with its policy, and one output.
 3. Add two environment secrets. `gh` reads each value from the pipe, so it does not show on the screen:
 
@@ -22,6 +22,8 @@ Design: [ADR-0042](../adr/0042-aws-session-from-github-actions.md). Setup, once 
    terraform -chdir=deploy/terraform/bootstrap output -raw session_role_arn | gh secret set AWS_SESSION_ROLE_ARN --env aws-session
    terraform -chdir=deploy/terraform/mvp output -raw cloudfront_url | gh secret set AWS_MVP_URL --env aws-session
    ```
+
+4. Test the protection before the first session: run the `stop` flow. It must wait for *Review deployments*. If it starts at once, the reviewer was not saved: go back to step 1 (this happened on 2026-12-22, run 51041007076).
 
 Each session: *Actions → AWS session → Run workflow*, choose the flow, then approve the run.
 
@@ -32,17 +34,17 @@ Each session: *Actions → AWS session → Run workflow*, choose the flow, then 
 | `execute` | also one worker pass that sends what the gate allows, to Mailpit; 10:00 to 19:00 Riyadh time only | same |
 | `stop` | only stops the host | none |
 
-The deployed engine image must include #251, so run *Deploy AWS MVP* first. That deploy needs the Terraform change of #220 (`WORKER_RUNS`). If a run is lost, start the `stop` flow; the nightly stop is the last backstop.
+The deployed engine image must include #251, so run *Deploy AWS MVP* first. That deploy needs the Terraform change of #220 (`WORKER_RUNS`). The first `smoke` session (2026-12-22, run 51041007076) took 10.5 minutes: 9 to start, 1 for the checks, 25 seconds to stop. If a run is lost, start the `stop` flow; the nightly stop is the last backstop.
 
 ## SSO session (12 hours)
 
 When a command fails with `SSO session expired`, the agent runs:
 
 ```bash
-aws sso login --profile aws-mvp
+aws sso login --profile aws-mvp --use-device-code
 ```
 
-The owner only approves access in the browser window. Then check the role (it must not be root):
+The owner opens the printed link, checks that the code matches the terminal, and approves. On WSL2 the command needs `--use-device-code`: without it the browser is sent to `127.0.0.1` inside WSL and times out (#261). Then check the role (it must not be root):
 
 ```bash
 aws sts get-caller-identity --profile aws-mvp --query Arn --output text
