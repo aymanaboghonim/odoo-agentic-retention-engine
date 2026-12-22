@@ -359,6 +359,21 @@ def test_coupon_with_another_maximum_is_refused(
     assert not any(c["path"].endswith("/create") for c in _Recorder.calls)
 
 
+@pytest.mark.parametrize("percent", ["0", "-5", "100", "NaN"])
+def test_coupon_percent_must_be_a_real_discount(server: HTTPServer, percent: str) -> None:
+    with pytest.raises(OdooApiError, match="terms are invalid"):
+        _client(server).create_coupon(**{**TERMS, "percent": Decimal(percent)})
+    assert _Recorder.calls == []
+
+
+def test_coupon_client_has_no_second_percent_limit(server: HTTPServer) -> None:
+    """ADR-0040: a percent above 15 that the gate approved reaches Odoo."""
+    _Recorder.replies = {"/json/2/loyalty.card/search_read": 500}
+    with pytest.raises(OdooApiError):
+        _client(server).create_coupon(**{**TERMS, "percent": Decimal(18)})
+    assert len(_Recorder.calls) == 1
+
+
 @pytest.mark.parametrize("maximum", ["0", "-1", "0.001", "5.755", "NaN", "Infinity"])
 def test_coupon_without_a_real_maximum_is_never_created(server: HTTPServer, maximum: str) -> None:
     with pytest.raises(OdooApiError, match="maximum"):

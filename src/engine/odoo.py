@@ -473,7 +473,8 @@ class JsonTwoClient:
         partner_id: int,
         expires: date,
     ) -> CouponRef:
-        if not code or not percent.is_finite() or not Decimal(0) < percent <= Decimal(15):
+        # The limit is a setting that the gate enforces (ADR-0040), so there is no second one here.
+        if not code or not percent.is_finite() or not Decimal(0) < percent < Decimal(100):
             raise OdooApiError("Coupon code or discount terms are invalid")
         # Odoo reads 0 as "no maximum" (F-042), so 0 is never sent.
         if not max_amount.is_finite() or max_amount < CENT or max_amount % CENT:
