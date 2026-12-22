@@ -11,7 +11,7 @@ Known shortcuts and drift. Each item has a reason, a plan and an issue. Add an i
 | TD-6 | Held-out set v1 was read during a fix (#199), so it is no longer blind. | Its results can read better than they would on an unseen set. | Held-out discipline ADR, then a new held-out v2. | P2 | #205, #206 |
 | TD-7 | The README evaluation numbers are copied by hand. | They go stale: they cited the #87 report until #213. | The report PR rewrites the marked block, and CI compares it with the newest report. | P2 | #219 |
 | TD-8 | Proposals and executions run only when an operator starts them; ADR-0012 gives them to the worker. | No unattended follow-up, and one command per cart does not scale. | Worker-owned propose and execute, starting with a spec ([ADR-0039](adr/0039-operator-started-execution-in-the-mvp.md)). | P1 | #220 |
-| TD-9 | Execution events record `actor="worker"` and model proposals `system`, also when an operator started them. | The audit trail names the wrong actor. | Pass the real actor. Part of it is fingerprint-covered. | P2 | #221 |
+| TD-9 | Model proposal events record `actor="system"`, also when an operator started them. Execution events and fixed proposals were fixed in #221. | The audit trail does not name who started a model proposal. | Pass the actor to `ProposalService`. It is fingerprint-covered, so do it with the next planned evaluation. | P2 | #249 |
 | TD-10 | `full_stack_*` and `capacity_proposal` are named by history; `db.py` and `telemetry.py` are over 1,300 lines; `ports.GatedExecutor` is used only by tests. | Harder to navigate. No behavior problem. | Rename or split with #215 and the next planned evaluation. | P3 | #222 |
 
 ## Accepted, not debt

@@ -546,6 +546,7 @@ def execute(args: argparse.Namespace) -> None:
             OdooCouponCreator(client),
             TestChannelDispatcher(telegram, mailpit),
             execution_settings,
+            actor="synthetic-review-operator",
         )
         with progress(f"dispatch-{args.channel}"):
             result = service.execute(args.run_id, destination=destination)

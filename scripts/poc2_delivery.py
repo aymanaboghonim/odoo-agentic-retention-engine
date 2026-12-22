@@ -265,6 +265,7 @@ def main() -> None:
             OdooCouponCreator(JsonTwoClient(odoo)),
             TestChannelDispatcher(telegram, mailpit),
             ExecutionSettings.from_env(os.environ),
+            actor="poc2-delivery-review",
         )
         with progress(f"delivery-{channel}"):
             result = execution.execute(args.run_id, destination=destination)

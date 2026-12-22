@@ -115,7 +115,7 @@ def test_concurrent_execution_claim(ready_run: tuple[sa.Engine, uuid.UUID]) -> N
     def claim() -> uuid.UUID | None:
         try:
             return repo.claim_execution(
-                run_id, binding_hash=BINDING, context_hash=record.context_hash
+                run_id, binding_hash=BINDING, context_hash=record.context_hash, actor="test"
             )
         except ExecutionConflict:
             return None
@@ -131,12 +131,14 @@ def test_concurrent_effect_starts_only_one_attempt(ready_run: tuple[sa.Engine, u
     engine, run_id = ready_run
     repo = RunRepository(engine)
     record = repo.get_execution_record(run_id)
-    claim = repo.claim_execution(run_id, binding_hash=BINDING, context_hash=record.context_hash)
+    claim = repo.claim_execution(
+        run_id, binding_hash=BINDING, context_hash=record.context_hash, actor="test"
+    )
 
     def start() -> int | None:
         try:
             return repo.start_effect(
-                run_id, claim, binding_hash=BINDING, effect="message", max_attempts=2
+                run_id, claim, binding_hash=BINDING, effect="message", max_attempts=2, actor="test"
             )
         except ExecutionConflict:
             return None
@@ -154,9 +156,13 @@ def test_unresolved_or_confirmed_effect_is_not_retried(
     engine, run_id = ready_run
     repo = RunRepository(engine)
     record = repo.get_execution_record(run_id)
-    claim = repo.claim_execution(run_id, binding_hash=BINDING, context_hash=record.context_hash)
+    claim = repo.claim_execution(
+        run_id, binding_hash=BINDING, context_hash=record.context_hash, actor="test"
+    )
     assert (
-        repo.start_effect(run_id, claim, binding_hash=BINDING, effect="message", max_attempts=3)
+        repo.start_effect(
+            run_id, claim, binding_hash=BINDING, effect="message", max_attempts=3, actor="test"
+        )
         == 1
     )
     if held_status != "started":
@@ -168,9 +174,12 @@ def test_unresolved_or_confirmed_effect_is_not_retried(
             attempt=1,
             status=held_status,
             reference="provider-1" if held_status == "confirmed" else None,
+            actor="test",
         )
     with pytest.raises(ExecutionConflict):
-        repo.start_effect(run_id, claim, binding_hash=BINDING, effect="message", max_attempts=3)
+        repo.start_effect(
+            run_id, claim, binding_hash=BINDING, effect="message", max_attempts=3, actor="test"
+        )
     with engine.connect() as conn:
         row = conn.execute(
             sa.select(execution_effects).where(execution_effects.c.run_id == run_id)
@@ -186,22 +195,39 @@ def test_only_known_not_sent_can_retry_with_original_limit(
     engine, run_id = ready_run
     repo = RunRepository(engine)
     record = repo.get_execution_record(run_id)
-    claim = repo.claim_execution(run_id, binding_hash=BINDING, context_hash=record.context_hash)
+    claim = repo.claim_execution(
+        run_id, binding_hash=BINDING, context_hash=record.context_hash, actor="test"
+    )
     for attempt in (1, 2):
         assert (
-            repo.start_effect(run_id, claim, binding_hash=BINDING, effect="coupon", max_attempts=2)
+            repo.start_effect(
+                run_id, claim, binding_hash=BINDING, effect="coupon", max_attempts=2, actor="test"
+            )
             == attempt
         )
         repo.finish_effect(
-            run_id, claim, binding_hash=BINDING, effect="coupon", attempt=attempt, status="not_sent"
+            run_id,
+            claim,
+            binding_hash=BINDING,
+            effect="coupon",
+            attempt=attempt,
+            status="not_sent",
+            actor="test",
         )
         if attempt == 1:
             with pytest.raises(ExecutionConflict):
                 repo.start_effect(
-                    run_id, claim, binding_hash=BINDING, effect="coupon", max_attempts=3
+                    run_id,
+                    claim,
+                    binding_hash=BINDING,
+                    effect="coupon",
+                    max_attempts=3,
+                    actor="test",
                 )
     with pytest.raises(ExecutionConflict):
-        repo.start_effect(run_id, claim, binding_hash=BINDING, effect="coupon", max_attempts=2)
+        repo.start_effect(
+            run_id, claim, binding_hash=BINDING, effect="coupon", max_attempts=2, actor="test"
+        )
 
 
 def test_wrong_claim_or_binding_cannot_start_or_finish(
@@ -210,21 +236,44 @@ def test_wrong_claim_or_binding_cannot_start_or_finish(
     engine, run_id = ready_run
     repo = RunRepository(engine)
     record = repo.get_execution_record(run_id)
-    claim = repo.claim_execution(run_id, binding_hash=BINDING, context_hash=record.context_hash)
+    claim = repo.claim_execution(
+        run_id, binding_hash=BINDING, context_hash=record.context_hash, actor="test"
+    )
     with pytest.raises(ExecutionConflict):
         repo.start_effect(
-            run_id, uuid.uuid4(), binding_hash=BINDING, effect="message", max_attempts=1
+            run_id,
+            uuid.uuid4(),
+            binding_hash=BINDING,
+            effect="message",
+            max_attempts=1,
+            actor="test",
         )
     with pytest.raises(ExecutionConflict):
-        repo.start_effect(run_id, claim, binding_hash="b" * 64, effect="message", max_attempts=1)
-    repo.start_effect(run_id, claim, binding_hash=BINDING, effect="message", max_attempts=1)
+        repo.start_effect(
+            run_id, claim, binding_hash="b" * 64, effect="message", max_attempts=1, actor="test"
+        )
+    repo.start_effect(
+        run_id, claim, binding_hash=BINDING, effect="message", max_attempts=1, actor="test"
+    )
     with pytest.raises(ExecutionConflict):
         repo.finish_effect(
-            run_id, claim, binding_hash=BINDING, effect="message", attempt=1, status="confirmed"
+            run_id,
+            claim,
+            binding_hash=BINDING,
+            effect="message",
+            attempt=1,
+            status="confirmed",
+            actor="test",
         )
     with pytest.raises(ExecutionConflict):
         repo.finish_effect(
-            run_id, claim, binding_hash="b" * 64, effect="message", attempt=1, status="not_sent"
+            run_id,
+            claim,
+            binding_hash="b" * 64,
+            effect="message",
+            attempt=1,
+            status="not_sent",
+            actor="test",
         )
 
 
@@ -232,12 +281,24 @@ def test_stale_attempt_cannot_finish_a_retry(ready_run: tuple[sa.Engine, uuid.UU
     engine, run_id = ready_run
     repo = RunRepository(engine)
     record = repo.get_execution_record(run_id)
-    claim = repo.claim_execution(run_id, binding_hash=BINDING, context_hash=record.context_hash)
-    repo.start_effect(run_id, claim, binding_hash=BINDING, effect="message", max_attempts=2)
-    repo.finish_effect(
-        run_id, claim, binding_hash=BINDING, effect="message", attempt=1, status="not_sent"
+    claim = repo.claim_execution(
+        run_id, binding_hash=BINDING, context_hash=record.context_hash, actor="test"
     )
-    repo.start_effect(run_id, claim, binding_hash=BINDING, effect="message", max_attempts=2)
+    repo.start_effect(
+        run_id, claim, binding_hash=BINDING, effect="message", max_attempts=2, actor="test"
+    )
+    repo.finish_effect(
+        run_id,
+        claim,
+        binding_hash=BINDING,
+        effect="message",
+        attempt=1,
+        status="not_sent",
+        actor="test",
+    )
+    repo.start_effect(
+        run_id, claim, binding_hash=BINDING, effect="message", max_attempts=2, actor="test"
+    )
     with pytest.raises(ExecutionConflict):
         repo.finish_effect(
             run_id,
@@ -247,7 +308,14 @@ def test_stale_attempt_cannot_finish_a_retry(ready_run: tuple[sa.Engine, uuid.UU
             attempt=1,
             status="confirmed",
             reference="stale",
+            actor="test",
         )
     repo.finish_effect(
-        run_id, claim, binding_hash=BINDING, effect="message", attempt=2, status="unknown"
+        run_id,
+        claim,
+        binding_hash=BINDING,
+        effect="message",
+        attempt=2,
+        status="unknown",
+        actor="test",
     )

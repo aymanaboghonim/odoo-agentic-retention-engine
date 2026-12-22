@@ -460,6 +460,7 @@ def main(argv: list[str] | None = None) -> int:
                 OdooCouponCreator(JsonTwoClient(odoo)),
                 TestChannelDispatcher(telegram, mailpit),
                 ExecutionSettings.from_env(os.environ),
+                actor="poc3-live-e2e",
             )
             with progress(f"live-e2e-execute-{channel}"):
                 exec_result = execution.execute(args.run_id, destination=destination)

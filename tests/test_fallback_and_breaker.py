@@ -275,6 +275,7 @@ class Harness:
             self.coupons,
             self.dispatcher,
             ExecutionSettings(synthetic_only=True),
+            actor="test",
             runtime=guard or self.guard,
         ).execute(run_id, destination=DESTINATION)
 

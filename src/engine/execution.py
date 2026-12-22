@@ -333,9 +333,14 @@ class ExecutionService:
         dispatcher: MessagePort,
         settings: ExecutionSettings,
         *,
+        actor: str,
         erp: ErpExecution | None = None,
         runtime: RuntimeGuard | None = None,
     ) -> None:
+        # #221: who started the execution; every run event of this service names it.
+        if not actor.strip():
+            raise ValueError("execution needs a named actor")
+        self._actor = actor
         self._runtime = runtime
         self._engine = engine
         self._runs = RunRepository(engine)
@@ -399,12 +404,12 @@ class ExecutionService:
                 run_id,
                 RunState.EVALUATING_POLICY,
                 RunState.REJECTED,
-                actor="worker",
+                actor=self._actor,
                 detail={"reason": "approval_expired"},
                 outcome="approval_expired",
             )
         else:
-            self._runs.fail(run_id, reason="approval_expired", actor="worker")
+            self._runs.fail(run_id, reason="approval_expired", actor=self._actor)
         return ApprovalExpiredError("human approval has expired")
 
     def _execute(
@@ -471,7 +476,7 @@ class ExecutionService:
                 run_id,
                 RunState.EVALUATING_POLICY,
                 RunState.REJECTED,
-                actor="worker",
+                actor=self._actor,
                 detail={
                     "reason": "execution_gate_rejected",
                     "reasons": [reason.value for reason in error.reasons],
@@ -495,7 +500,7 @@ class ExecutionService:
                 run_id,
                 RunState.EVALUATING_POLICY,
                 RunState.REJECTED,
-                actor="worker",
+                actor=self._actor,
                 detail={"reason": reason},
             )
             raise
@@ -508,18 +513,25 @@ class ExecutionService:
             {"context_hash": record.context_hash, "destination_hash": destination_hash}
         )
         try:
-            self._runs.authorize_execution(run_id, context_hash=record.context_hash)
+            self._runs.authorize_execution(
+                run_id, context_hash=record.context_hash, actor=self._actor
+            )
             claim_id = self._runs.claim_execution(
-                run_id, binding_hash=binding_hash, context_hash=record.context_hash
+                run_id,
+                binding_hash=binding_hash,
+                context_hash=record.context_hash,
+                actor=self._actor,
             )
         except ApprovalExpired as error:
             raise self._reject_expired(run_id) from error
         message = proposal.customer_message
         if message is None or not message.strip():
-            self._runs.fail(run_id, reason="missing_approved_message", actor="worker")
+            self._runs.fail(run_id, reason="missing_approved_message", actor=self._actor)
             raise ExecutionError("approved proposal has no message")
         if needs_coupon and coupon_code_for_run(str(run_id)) not in message:
-            self._runs.fail(run_id, reason="coupon_not_bound_to_approved_message", actor="worker")
+            self._runs.fail(
+                run_id, reason="coupon_not_bound_to_approved_message", actor=self._actor
+            )
             raise ExecutionError("approved message does not contain its bound coupon code")
 
         if needs_coupon:
@@ -533,7 +545,7 @@ class ExecutionService:
                         raise PrivacyRejected("recipient changed since the execution claim")
                     self._check_contact(run_id, proposal, before_coupon, datetime.now(UTC))
                 except ExecutionError as error:
-                    self._runs.fail(run_id, reason=_revalidation_reason(error), actor="worker")
+                    self._runs.fail(run_id, reason=_revalidation_reason(error), actor=self._actor)
                     raise
             code = self._run_effect(
                 run_id,
@@ -543,7 +555,7 @@ class ExecutionService:
                 action=lambda _message_id: self._coupons.create(approval, proposal),
             )
             if code != coupon_code_for_run(str(run_id)):
-                self._runs.fail(run_id, reason="coupon_code_mismatch", actor="worker")
+                self._runs.fail(run_id, reason="coupon_code_mismatch", actor=self._actor)
                 raise ExecutionError("Odoo coupon does not match the approved message")
 
         live = self._revalidate_or_fail(
@@ -558,7 +570,7 @@ class ExecutionService:
                     raise PrivacyRejected("recipient changed since the execution claim")
                 self._check_contact(run_id, proposal, live, datetime.now(UTC))
         except ExecutionError as error:
-            self._runs.fail(run_id, reason=_revalidation_reason(error), actor="worker")
+            self._runs.fail(run_id, reason=_revalidation_reason(error), actor=self._actor)
             raise
         if test_destination is not None:
             target = test_destination
@@ -585,7 +597,11 @@ class ExecutionService:
             email=channel == "mailpit",
         )
         self._runs.complete_execution(
-            run_id, claim_id, binding_hash=binding_hash, needs_coupon=needs_coupon
+            run_id,
+            claim_id,
+            binding_hash=binding_hash,
+            needs_coupon=needs_coupon,
+            actor=self._actor,
         )
         return ExecutionResult(run_id=run_id, state=RunState.COMPLETED, status="completed")
 
@@ -660,7 +676,7 @@ class ExecutionService:
                 reason = error.reason
             else:
                 reason = "execution_revalidation_failed"
-            self._runs.fail(run_id, reason=reason, actor="worker")
+            self._runs.fail(run_id, reason=reason, actor=self._actor)
             raise
 
     @staticmethod
@@ -814,7 +830,7 @@ class ExecutionService:
                 if attempt < self._settings.max_known_not_sent_attempts:
                     continue
                 self._runs.fail(
-                    run_id, reason=f"{effect}_known_not_sent_retry_limit", actor="worker"
+                    run_id, reason=f"{effect}_known_not_sent_retry_limit", actor=self._actor
                 )
                 raise ExecutionError(f"{effect} was not sent after configured attempts")
             if outcome == "unknown":
@@ -845,6 +861,7 @@ class ExecutionService:
             run_id,
             claim_id,
             binding_hash=binding_hash,
+            actor=self._actor,
             effect=effect,
             max_attempts=self._settings.max_known_not_sent_attempts,
             email=email,
@@ -868,6 +885,7 @@ class ExecutionService:
             run_id,
             claim_id,
             binding_hash=binding_hash,
+            actor=self._actor,
             effect=effect,
             attempt=attempt,
             status=status,
