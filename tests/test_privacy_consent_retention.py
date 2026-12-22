@@ -232,7 +232,7 @@ class Erp:
 
     def propose(self, request: str = "Please remind me") -> None:
         ProposalService(
-            self.db, self.reader, Policies(), self.provider, self.gate, settings()
+            self.db, self.reader, Policies(), self.provider, self.gate, settings(), actor="test"
         ).generate(
             self.run_id,
             customer_id=self.customer,
@@ -399,7 +399,9 @@ def test_customer_query_is_bound_to_authenticated_customer(
         other.propose()
     assert other.provider.payloads == []
     with pytest.raises(ProposalError, match="does not match"):
-        ProposalService(db, ctx.reader, Policies(), Provider(), ctx.gate, settings()).generate(
+        ProposalService(
+            db, ctx.reader, Policies(), Provider(), ctx.gate, settings(), actor="test"
+        ).generate(
             other.run_id, customer_id=ctx.customer, cart_id=ctx.order, language="en", request="x"
         )
     source = inspect.getsource(ProposalService)
@@ -1403,6 +1405,9 @@ def test_erp_cli_obeys_the_runtime_state_without_a_model_key(
     erp_cli.propose(fake, model)  # type: ignore[arg-type]
     shown = capsys.readouterr().out
     assert "state=evaluating_policy" in shown and "privacy_preview=passed" in shown
+    # #249: model mode names the operator CLI too.
+    _, *rest = RunRepository(fake.engine).get_events(run_id)
+    assert {event.actor for event in rest} == {"erp-operator"}
     with fake.engine.connect() as conn:
         schema = conn.execute(
             sa.text("SELECT schema_version FROM agent_proposals WHERE run_id=:r"), {"r": run_id}

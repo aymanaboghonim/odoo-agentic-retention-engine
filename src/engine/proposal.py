@@ -32,7 +32,13 @@ from engine.proposal_budget import (
     ReviewBudget,
     settled_usd,
 )
-from engine.proposal_provider import MODEL, VERSION, LLMClient, ProviderError
+from engine.proposal_provider import (
+    DEFAULT_PROFILE,
+    LLMClient,
+    LLMProfile,
+    ProviderError,
+    profile_from_env,
+)
 from engine.retrieval import Retriever
 from engine.runs import RunState
 from engine.runtime_state import RuntimeGuard, RuntimeState
@@ -187,6 +193,8 @@ class ProposalSettings:
     approval_ttl: timedelta = DEFAULT_APPROVAL_TTL
     # #227: the same setting that Odoo coupons use, so the message states the stored date.
     coupon_days: int = DEFAULT_COUPON_DAYS
+    # #259: which provider, model, prompt and price; the client is built from the same profile.
+    profile: LLMProfile = DEFAULT_PROFILE
 
     def __post_init__(self) -> None:
         if self.synthetic_only is not True and self.erp_enabled is not True:
@@ -202,15 +210,20 @@ class ProposalSettings:
             or not 1 <= self.output_tokens <= 128_000
         ):
             raise ValueError("invalid request token limits")
-        if self.rate.input_per_million < Decimal("0.125") or self.rate.output_per_million < Decimal(
-            "0.5"
+        if (
+            self.rate.input_per_million < self.profile.input_usd_per_million
+            or self.rate.output_per_million < self.profile.output_usd_per_million
         ):
-            raise ValueError("rates must conservatively cover F-005 standard pricing")
+            raise ValueError("rates must conservatively cover the profile's standard pricing")
         if not self.budget_usd.is_finite() or self.budget_usd <= 0:
             raise ValueError("per-run budget must be positive")
 
     @classmethod
-    def from_env(cls, env: Mapping[str, str]) -> ProposalSettings:
+    def from_env(
+        cls, env: Mapping[str, str], *, profile: LLMProfile | None = None
+    ) -> ProposalSettings:
+        """`profile` is only for evaluations; the runtime reads LLM_PROFILE (released only)."""
+        profile = profile or profile_from_env(env)
         try:
             budget = Decimal(env["PROPOSAL_BUDGET_USD"])
             input_tokens = int(env["PROPOSAL_INPUT_TOKEN_LIMIT"])
@@ -230,10 +243,11 @@ class ProposalSettings:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             rate=Rate(
-                Decimal("0.125"),
-                Decimal("0.50"),
-                "F-005 standard text including cache writes; verified 2026-11-06",
+                profile.input_usd_per_million,
+                profile.output_usd_per_million,
+                profile.rate_source,
             ),
+            profile=profile,
             review_budget=review_budget,
             erp_enabled=env.get("PROPOSAL_ERP_MODE") == "YES",
             approval_ttl=approval_ttl_from_env(env),
@@ -249,9 +263,9 @@ def approval_ttl_from_env(env: Mapping[str, str]) -> timedelta:
         raise ValueError("APPROVAL_TTL_HOURS must be an integer") from error
 
 
-def _record_llm_usage(rate: Rate, input_tokens: int, output_tokens: int) -> None:
+def _record_llm_usage(name: str, rate: Rate, input_tokens: int, output_tokens: int) -> None:
     """OBS-9: report the settled ledger amount, computed by the same function as `settle`."""
-    model = {"gen_ai.request.model": MODEL}
+    model = {"gen_ai.request.model": name}
     telemetry.count("aorte.llm.tokens", input_tokens, {**model, "gen_ai.token.type": "input"})
     telemetry.count("aorte.llm.tokens", output_tokens, {**model, "gen_ai.token.type": "output"})
     telemetry.count(
@@ -317,7 +331,12 @@ class ProposalService:
         gate: Gate,
         settings: ProposalSettings,
         runtime: RuntimeGuard | None = None,
+        *,
+        actor: str,
     ) -> None:
+        if not actor.strip():
+            raise ValueError("a proposal needs a named actor")
+        self._actor = actor
         self.engine = engine
         self.runtime = runtime
         self.runs = RunRepository(engine)
@@ -383,7 +402,9 @@ class ProposalService:
             raise ProposalError("synthetic proposals are not enabled")
         # KS-3: a halted engine refuses before any state change, so the run stays resumable.
         state = self.runtime.require_not_halted() if self.runtime else RuntimeState.ACTIVE
-        self.runs.transition(run_id, RunState.RECEIVED, RunState.VALIDATING_INPUT, actor="system")
+        self.runs.transition(
+            run_id, RunState.RECEIVED, RunState.VALIDATING_INPUT, actor=self._actor
+        )
         try:
             if language not in {"en", "ar"} or not request.strip():
                 raise ProposalError("invalid language or empty request")
@@ -391,7 +412,7 @@ class ProposalService:
             if execution_channel not in {None, "telegram", "mailpit"}:
                 raise ProposalError("invalid execution channel")
             self.runs.transition(
-                run_id, RunState.VALIDATING_INPUT, RunState.LOADING_CONTEXT, actor="system"
+                run_id, RunState.VALIDATING_INPUT, RunState.LOADING_CONTEXT, actor=self._actor
             )
             cart = self.carts.get_cart(cart_id)
             if cart is None or cart.partner_id != customer_id or cart.order_id != cart_id:
@@ -420,7 +441,10 @@ class ProposalService:
             if state is RuntimeState.FALLBACK:
                 # KS-4: no retrieval, no model budget, no provider call; same gate and approval.
                 self.runs.transition(
-                    run_id, RunState.LOADING_CONTEXT, RunState.GENERATING_PROPOSAL, actor="system"
+                    run_id,
+                    RunState.LOADING_CONTEXT,
+                    RunState.GENERATING_PROPOSAL,
+                    actor=self._actor,
                 )
                 self._finish(
                     run_id,
@@ -467,7 +491,7 @@ class ProposalService:
                 "offer": {"discount_percent": format(offer, "f")},
             }
             self.runs.transition(
-                run_id, RunState.LOADING_CONTEXT, RunState.GENERATING_PROPOSAL, actor="system"
+                run_id, RunState.LOADING_CONTEXT, RunState.GENERATING_PROPOSAL, actor=self._actor
             )
             call_id = uuid.uuid4()
             self.budget.reserve(
@@ -484,8 +508,8 @@ class ProposalService:
                 **{
                     "aorte.run_id": str(run_id),
                     "gen_ai.operation.name": "chat",
-                    "gen_ai.provider.name": "openai",
-                    "gen_ai.request.model": MODEL,
+                    "gen_ai.provider.name": self.settings.profile.provider,
+                    "gen_ai.request.model": self.settings.profile.model,
                     "langfuse.observation.type": "generation",
                     # #193, ADR-0036: listed as a generation in Grafana Agent Observability.
                     "agento11y.record": True,
@@ -546,7 +570,12 @@ class ProposalService:
                 output_tokens=result.output_tokens,
                 rate=self.settings.rate,
             )
-            _record_llm_usage(self.settings.rate, result.input_tokens, result.output_tokens)
+            _record_llm_usage(
+                self.settings.profile.model,
+                self.settings.rate,
+                result.input_tokens,
+                result.output_tokens,
+            )
             if not within:
                 raise ProposalError("provider usage exceeded reservation")
             if not result.complete:
@@ -606,6 +635,7 @@ class ProposalService:
                 cart,
                 execution_channel,
                 tokenizer,
+                schema_version=self.settings.profile.prompt_version,
             )
         except Exception as error:
             if isinstance(error, (ProposalError, BudgetError)):
@@ -614,7 +644,7 @@ class ProposalService:
                 reason = "provider_error"
             else:
                 reason = f"proposal_error:{type(error).__name__}"
-            self.runs.fail(run_id, reason=reason)
+            self.runs.fail(run_id, reason=reason, actor=self._actor)
             LOG.warning("proposal run=%s status=failed reason=%s", run_id, reason)
             raise
 
@@ -628,7 +658,7 @@ class ProposalService:
         execution_channel: Literal["telegram", "mailpit"] | None,
         tokenizer: PiiTokenizer,
         *,
-        schema_version: str = VERSION,
+        schema_version: str,
     ) -> None:
         """Gate, persist, and route one proposal; shared by the model and fixed-rule paths."""
         with telemetry.span(
@@ -654,11 +684,13 @@ class ProposalService:
                 run_id,
                 RunState.EVALUATING_POLICY,
                 RunState.REJECTED,
-                actor="system",
+                actor=self._actor,
                 detail={"reason": "gate_or_non_dispatch_action"},
             )
         elif decision.outcome is Outcome.NEEDS_APPROVAL:
-            self.runs.request_approval(run_id, self.gate, ttl=self.settings.approval_ttl)
+            self.runs.request_approval(
+                run_id, self.gate, ttl=self.settings.approval_ttl, actor=self._actor
+            )
         LOG.info("proposal run=%s status=validated schema=%s", run_id, schema_version)
 
     def _persist(
@@ -671,7 +703,7 @@ class ProposalService:
         cart: AbandonedCart,
         execution_channel: Literal["telegram", "mailpit"] | None,
         pii_tokens: dict[str, object],
-        schema_version: str = VERSION,
+        schema_version: str,
     ) -> None:
         record = asdict(proposal)
         record["action"] = answer["action"]
@@ -688,4 +720,5 @@ class ProposalService:
             fingerprint=proposal.fingerprint(),
             proposal=record,
             gate_result=decision,
+            actor=self._actor,
         )

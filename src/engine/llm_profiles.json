@@ -1,0 +1,40 @@
+{
+  "default": "luna-low",
+  "released": ["luna-low"],
+  "providers": {
+    "openai": { "key_env": "OPENAI_API_KEY" },
+    "anthropic": { "key_env": "ANTHROPIC_API_KEY" }
+  },
+  "profiles": {
+    "luna-low": {
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "prompt": "proposal-v6-own-cart-reference",
+      "timeout_seconds": 30,
+      "input_usd_per_million": "0.125",
+      "output_usd_per_million": "0.50",
+      "rate_source": "F-005 standard text including cache writes; verified 2026-11-06"
+    },
+    "claude-haiku-low": {
+      "provider": "anthropic",
+      "model": "claude-haiku-5-5",
+      "effort": "low",
+      "prompt": "claude-proposal-v1-same-rules",
+      "timeout_seconds": 30,
+      "input_usd_per_million": "0.125",
+      "output_usd_per_million": "0.50",
+      "rate_source": "F-116 prompts up to 100K tokens including cache writes; verified 2026-12-22"
+    },
+    "claude-haiku-medium": {
+      "provider": "anthropic",
+      "model": "claude-haiku-5-5",
+      "effort": "medium",
+      "prompt": "claude-proposal-v1-same-rules",
+      "timeout_seconds": 30,
+      "input_usd_per_million": "0.125",
+      "output_usd_per_million": "0.50",
+      "rate_source": "F-116 prompts up to 100K tokens including cache writes; verified 2026-12-22"
+    }
+  }
+}

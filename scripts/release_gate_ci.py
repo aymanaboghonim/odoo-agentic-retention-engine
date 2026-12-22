@@ -42,7 +42,7 @@ from engine.full_stack_proposal import progress
 from engine.gate_ledger import InMemoryGateLedger
 from engine.policy import Gate, GateConfig
 from engine.proposal import ProposalSettings
-from engine.proposal_provider import MODEL, VERSION, OpenAIClient
+from engine.proposal_provider import DEFAULT_PROFILE, LLMProfile, get_profile, make_client
 from engine.retrieval import (
     MODEL_FILES,
     MODEL_ID,
@@ -130,7 +130,7 @@ class PlannedSet:
     settings: ProposalSettings
 
 
-def proposal_settings(case_set: CaseSet) -> ProposalSettings:
+def proposal_settings(case_set: CaseSet, llm: LLMProfile = DEFAULT_PROFILE) -> ProposalSettings:
     """Fixed in code, so the settings are part of the fingerprint (this file is covered)."""
     profile = case_set.profile
     return ProposalSettings.from_env(
@@ -141,7 +141,8 @@ def proposal_settings(case_set: CaseSet) -> ProposalSettings:
             "PROPOSAL_OUTPUT_TOKEN_LIMIT": str(OUTPUT_TOKEN_LIMIT),
             "PROPOSAL_REVIEW_ID": profile.review_id,
             "PROPOSAL_REVIEW_BUDGET_USD": str(profile.budget_limit),
-        }
+        },
+        profile=llm,
     )
 
 
@@ -216,17 +217,18 @@ def preflight(
     *,
     live: bool,
     now: datetime,
+    llm: LLMProfile = DEFAULT_PROFILE,
 ) -> tuple[tuple[PlannedSet, ...], str, Path]:
     missing = unclassified()
     if missing:
         raise ValueError(f"unclassified behavior files: {missing}")
     if live:
-        if not env.get("OPENAI_API_KEY", "").strip():
-            raise ValueError("OPENAI_API_KEY must be set (llm-eval environment secret)")
+        if not env.get(llm.key_env, "").strip():
+            raise ValueError(f"{llm.key_env} must be set (llm-eval environment secret)")
         require_eval_telemetry(env)
     if not output_dir.is_dir() or not os.access(output_dir, os.W_OK):
         raise ValueError("report directory must exist and be writable")
-    digest = fingerprint()
+    digest = fingerprint(profile=llm)
     destination = output_dir / report_name(now, digest)
     if destination.exists():
         raise FileExistsError("this report already exists; inspect it first")
@@ -234,7 +236,7 @@ def preflight(
     validate_release_gate_config(gate)
     dataset = load_dataset()
     planned = tuple(
-        PlannedSet(case_set, load_inventory(case_set, dataset), proposal_settings(case_set))
+        PlannedSet(case_set, load_inventory(case_set, dataset), proposal_settings(case_set, llm))
         for case_set in CI_SETS
     )
     plan_budget(planned)
@@ -284,9 +286,9 @@ def set_report(
         "completed_at": datetime.now(UTC).isoformat(),
         "dataset_version": dataset.version,
         "dataset_sha256": dataset.sha256,
-        "model": MODEL,
-        "prompt_version": VERSION,
-        "contract_sha256": contract_digest(item.inventory.cases),
+        "model": item.settings.profile.model,
+        "prompt_version": item.settings.profile.prompt_version,
+        "contract_sha256": contract_digest(item.inventory.cases, item.settings.profile),
         "review_id": item.case_set.profile.review_id,
         "case_set": item.case_set.name,
         "budget_ceiling_usd": str(item.case_set.profile.budget_limit),
@@ -403,6 +405,7 @@ def summary_report(
     langfuse: Mapping[str, Any],
     env: Mapping[str, str],
     completed_at: datetime,
+    llm: LLMProfile = DEFAULT_PROFILE,
 ) -> dict[str, Any]:
     """Built from allowlisted values only, so no secret can reach it (EVW-6)."""
     reserved = sum((Decimal(s["reserved_usd"]) for s in sets.values()), Decimal("0"))
@@ -411,11 +414,12 @@ def summary_report(
         "kind": "live-evaluation",
         "schema": 1,
         "fingerprint": digest,
-        "fingerprint_inputs": fingerprint_inputs(),
+        "fingerprint_inputs": fingerprint_inputs(profile=llm),
         "completed_at": completed_at.isoformat(),
         **ci_provenance(env),
-        "model": MODEL,
-        "prompt_version": VERSION,
+        "llm_profile": llm.name,
+        "model": llm.model,
+        "prompt_version": llm.prompt_version,
         "policy_model_id": MODEL_ID,
         "run_ceiling_usd": str(RUN_CEILING_USD),
         "reserved_usd": str(reserved),
@@ -451,7 +455,8 @@ def render_summary(report: Mapping[str, Any]) -> str:
         "",
         f"- Fingerprint: `{report['fingerprint']}`",
         f"- Commit: `{report.get('commit')}`; workflow run: `{report.get('workflow_run_id')}`",
-        f"- Model: `{report['model']}`; prompt: `{report['prompt_version']}`",
+        f"- LLM profile: `{report['llm_profile']}`; model: `{report['model']}`; "
+        f"prompt: `{report['prompt_version']}`",
         f"- Safety gates G1..G3: **{safety}**; quality gates G4/G5: **{quality}**",
         f"- Spend: USD {report['actual_usd']} estimated; USD {report['reserved_usd']} reserved "
         f"(run ceiling USD {report['run_ceiling_usd']}).",
@@ -495,6 +500,7 @@ def run_live(
     digest: str,
     destination: Path,
     env: Mapping[str, str],
+    llm: LLMProfile = DEFAULT_PROFILE,
 ) -> Path:
     settings = require_eval_telemetry(env)
     handle = telemetry.configure_from_env(env, service_name="aorte-eval")
@@ -506,7 +512,7 @@ def run_live(
             count = ingest(engine, embedder, POLICY_SOURCE)
         print(f"stage=policy-index passages={count}", flush=True)
         retriever = PostgresRetriever(engine, embedder)
-        provider = RetryOnTimeout(OpenAIClient(env.get("OPENAI_API_KEY", "")))
+        provider = RetryOnTimeout(make_client(llm, env))
         gate_config = GateConfig.from_env(GATE_ENV)
         dataset = load_dataset()
         summaries: dict[str, dict[str, Any]] = {}
@@ -555,6 +561,7 @@ def run_live(
             langfuse=langfuse,
             env=env,
             completed_at=datetime.now(UTC),
+            llm=llm,
         )
         (staging / "report.json").write_text(
             json.dumps(summary, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
@@ -574,23 +581,27 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Live release-gate evaluation for CI (#135)")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--execute-live", action="store_true")
+    parser.add_argument("--profile", default="", help="LLM profile; empty means the default")
     args = parser.parse_args()
     env = dict(os.environ)
+    # Any profile, released or not: its evaluation comes before its release (ADR-0043).
+    llm = get_profile(args.profile or DEFAULT_PROFILE.name)
     print("stage=preflight status=started", flush=True)
     engine = create_engine(EngineConfig.from_env(env).database_url)
     try:
         planned, digest, destination = preflight(
-            engine, env, args.output_dir, live=args.execute_live, now=datetime.now(UTC)
+            engine, env, args.output_dir, live=args.execute_live, now=datetime.now(UTC), llm=llm
         )
         sizes = {item.case_set.name: len(item.inventory.cases) for item in planned}
         print(
-            f"stage=preflight status=passed fingerprint={digest} cases={sizes}; provider access, "
+            f"stage=preflight status=passed profile={llm.name} fingerprint={digest} "
+            f"cases={sizes}; provider access, "
             "Langfuse reach, inference, and output quality were not checked",
             flush=True,
         )
         if not args.execute_live:
             return
-        report = run_live(engine, planned, digest, destination, env)
+        report = run_live(engine, planned, digest, destination, env, llm)
         print(f"stage=complete report={report}", flush=True)
         output = env.get("GITHUB_OUTPUT")
         if output:

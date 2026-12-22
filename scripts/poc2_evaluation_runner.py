@@ -183,7 +183,9 @@ def evaluate_case(
     if not created:
         raise ValueError(f"case {case.case_id} was already attempted")
     capture = CapturingProvider(provider)
-    service = ProposalService(engine, FixtureCart(cart), retriever, capture, gate, settings)
+    service = ProposalService(
+        engine, FixtureCart(cart), retriever, capture, gate, settings, actor=profile.actor
+    )
     error: str | None = None
     try:
         service.generate(

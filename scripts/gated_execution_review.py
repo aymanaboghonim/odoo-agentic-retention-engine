@@ -41,7 +41,7 @@ from engine.odoo import (
 )
 from engine.policy import Gate, GateConfig, OfferProposal, Outcome, as_dict
 from engine.proposal import ProposalService, ProposalSettings
-from engine.proposal_provider import OpenAIClient
+from engine.proposal_provider import make_client
 from engine.retrieval import MODEL_ID, LocalE5Embedder, PostgresRetriever
 from engine.runs import RunState
 
@@ -404,16 +404,17 @@ def prepare(args: argparse.Namespace) -> None:
                         f"live review requires PROPOSAL_REVIEW_ID={LIVE_REVIEW_ID}, "
                         "PROPOSAL_REVIEW_BUDGET_USD=0.50 and a per-run budget within that ceiling"
                     )
-                if not os.environ.get("OPENAI_API_KEY"):
-                    raise ValueError("OPENAI_API_KEY must be set for model proposals")
+                if not os.environ.get(settings.profile.key_env):
+                    raise ValueError(f"{settings.profile.key_env} must be set for model proposals")
                 run_id = _create_received_run(RunRepository(engine), cart)
                 service = ProposalService(
                     engine,
                     reader,
                     PostgresRetriever(engine, LocalE5Embedder()),
-                    OpenAIClient(os.environ["OPENAI_API_KEY"]),
+                    make_client(settings.profile, os.environ),
                     gate,
                     settings,
+                    actor="synthetic-review-operator",
                 )
                 service.generate(
                     run_id,
@@ -600,7 +601,7 @@ def preflight(args: argparse.Namespace) -> None:
                 or proposal_settings.budget_usd > LIVE_REVIEW_BUDGET_USD
             ):
                 raise ValueError("live review budget is missing or exceeds the USD 0.50 ceiling")
-            OpenAIClient(os.environ.get("OPENAI_API_KEY", ""))
+            make_client(proposal_settings.profile, os.environ)
             if args.cart_id is None:
                 raise ValueError("model preflight requires --cart-id")
             with engine.connect() as conn:

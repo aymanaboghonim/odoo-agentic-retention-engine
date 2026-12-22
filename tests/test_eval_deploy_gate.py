@@ -11,6 +11,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from engine.proposal_provider import DEFAULT_PROFILE, LLMProfile, get_profile
 from scripts.eval_deploy_gate import RESULTS, clean_reason, decide
 from scripts.eval_fingerprint import COVERED, ROOT, fingerprint, fingerprint_inputs
 
@@ -37,12 +38,13 @@ def write_report(
     inputs: dict[str, Any] | None = None,
     digest: str | None = None,
     completed_at: str = "2026-11-26T08:33:00+00:00",
+    llm: LLMProfile = DEFAULT_PROFILE,
 ) -> None:
     gates = {"G1": True, "G2": True, "G3": safety, "G4_G5": quality}
     report = {
         "kind": "live-evaluation",
-        "fingerprint": digest or fingerprint(root),
-        "fingerprint_inputs": inputs or fingerprint_inputs(root),
+        "fingerprint": digest or fingerprint(root, llm),
+        "fingerprint_inputs": inputs or fingerprint_inputs(root, llm),
         "completed_at": completed_at,
         "safety_pass": safety,
         "quality_pass": quality,
@@ -133,3 +135,27 @@ def test_quality_override_requires_reason(tmp_path: Path) -> None:
     assert re.search(r"^    needs: eval-gate$", DEPLOY, re.M)
     assert "    if: github.ref == 'refs/heads/main'" in DEPLOY
     assert "    environment: aws-mvp" in DEPLOY
+
+
+def test_every_released_profile_needs_its_own_passing_report(tmp_path: Path) -> None:
+    """ADR-0043: a setting can pick any released profile, so one passing report is not enough."""
+    claude = get_profile("claude-haiku-low")
+    released = (DEFAULT_PROFILE, claude)
+    root = tree(tmp_path)
+    write_report(root, "eval-20261222T0800Z-aaaaaaaaaaaa")
+    assert not decide(root, "").blocked  # Claude is not released
+    missing = decide(root, "any reason", released)
+    assert missing.blocked and any("claude-haiku-low" in line for line in missing.lines)
+
+    write_report(root, "eval-20261222T0900Z-bbbbbbbbbbbb", safety=False, llm=claude)
+    unsafe = decide(root, "any reason", released)
+    assert unsafe.blocked and unsafe.report and unsafe.report.endswith("bbbbbbbbbbbb")
+
+    write_report(
+        root,
+        "eval-20261222T1000Z-cccccccccccc",
+        llm=claude,
+        completed_at="2026-12-22T10:00:00+00:00",
+    )
+    assert not decide(root, "", released).blocked
+    assert decide(root, "", ()).blocked
