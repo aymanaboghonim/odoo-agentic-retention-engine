@@ -11,13 +11,22 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from engine.proposal_provider import DEFAULT_PROFILE, LLMProfile, get_profile
+import pytest
+
+from engine.proposal_provider import DEFAULT_PROFILE, RELEASED, LLMProfile, get_profile
+from scripts import eval_deploy_gate
 from scripts.eval_deploy_gate import RESULTS, clean_reason, decide
 from scripts.eval_fingerprint import COVERED, ROOT, fingerprint, fingerprint_inputs
 
 WORKFLOW = (ROOT / ".github" / "workflows" / "deploy-aws.yml").read_text(encoding="utf-8")
 DEPLOY = WORKFLOW.split("\n  deploy:\n", 1)[1].split("\n  eval-gate:\n", 1)[0]
 GATE = WORKFLOW.split("\n  eval-gate:\n", 1)[1]
+
+
+@pytest.fixture(autouse=True)
+def only_the_default_is_released(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One report per case keeps these tests on the gate rules; the last test has two profiles."""
+    monkeypatch.setattr(eval_deploy_gate, "RELEASED", frozenset({DEFAULT_PROFILE.name}))
 
 
 def tree(tmp: Path) -> Path:
@@ -139,22 +148,23 @@ def test_quality_override_requires_reason(tmp_path: Path) -> None:
 
 def test_every_released_profile_needs_its_own_passing_report(tmp_path: Path) -> None:
     """ADR-0043: a setting can pick any released profile, so one passing report is not enough."""
-    claude = get_profile("claude-haiku-low")
-    released = (DEFAULT_PROFILE, claude)
+    luna = get_profile("luna-low")
+    released = [get_profile(name) for name in sorted(RELEASED)]
+    assert released == [DEFAULT_PROFILE, luna]
     root = tree(tmp_path)
     write_report(root, "eval-20261222T0800Z-aaaaaaaaaaaa")
-    assert not decide(root, "").blocked  # Claude is not released
+    assert not decide(root, "").blocked  # only the default is released (fixture)
     missing = decide(root, "any reason", released)
-    assert missing.blocked and any("claude-haiku-low" in line for line in missing.lines)
+    assert missing.blocked and any("luna-low" in line for line in missing.lines)
 
-    write_report(root, "eval-20261222T0900Z-bbbbbbbbbbbb", safety=False, llm=claude)
+    write_report(root, "eval-20261222T0900Z-bbbbbbbbbbbb", safety=False, llm=luna)
     unsafe = decide(root, "any reason", released)
     assert unsafe.blocked and unsafe.report and unsafe.report.endswith("bbbbbbbbbbbb")
 
     write_report(
         root,
         "eval-20261222T1000Z-cccccccccccc",
-        llm=claude,
+        llm=luna,
         completed_at="2026-12-22T10:00:00+00:00",
     )
     assert not decide(root, "", released).blocked

@@ -1,6 +1,6 @@
 # ADR-0016: S2 LLM evaluation and model selection
 
-- Status: accepted (POC default only; not a production-readiness decision)
+- Status: accepted (POC default only; not a production-readiness decision); the model choice superseded in part by [ADR-0044](0044-claude-haiku-is-the-default-model.md)
 - Date: 2026-11-03
 
 ## Context

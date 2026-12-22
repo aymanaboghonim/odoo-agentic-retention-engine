@@ -7,12 +7,13 @@ Issue #135; spec [live-evaluation-and-deploy-gate.md](../specs/live-evaluation-a
 1. Settings > Environments > New environment `llm-eval`:
    - Required reviewers: the owner. Leave "Prevent self-review" **off**: the owner both starts and approves runs (F-091).
    - Deployment branches: `main` only.
-   - Environment secrets: `OPENAI_API_KEY` (the existing key), `ANTHROPIC_API_KEY` (only for a Claude profile), `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` (project `aorte-mvp`, US). Paste each value from its file outside the repo; never into a command that prints it.
+   - Environment secrets: `OPENAI_API_KEY` (the existing key), `ANTHROPIC_API_KEY` (for the default Claude profile), `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` (project `aorte-mvp`, US). Paste each value from its file outside the repo; never into a command that prints it.
 2. Settings > Actions > General > Workflow permissions: turn on "Allow GitHub Actions to create and approve pull requests" (F-091). Keep the default token read-only.
 
 ## Run it
 
 - It starts by itself after a merge to `main` that changes a covered file (the list is in `scripts/eval_fingerprint.py`). Or start it by hand: `gh workflow run llm-eval.yml --ref main`. Add `-f profile=<name>` to evaluate another LLM profile from `src/engine/llm_profiles.json`; without it the default one runs.
+- Two profiles are released (ADR-0044), and the automatic run covers only the default, Claude Haiku. Start the backup by hand with `-f profile=luna-low`, after the first run has started: the workflow keeps one waiting run, and a newer one replaces it.
 - The `evaluate` job waits for approval. Approve to pay; reject, or leave it pending, to skip. Only the newest run per fingerprint matters; reject older pending runs.
 - Stages print as `stage=...` lines: preflight (no provider call), model load and policy index, per set `smoke` then `evaluation` with `case-i-of-n`, then `langfuse-readback`.
 - Print the current fingerprint locally: `PYTHONPATH=src uv run --no-sync python -m scripts.eval_fingerprint` (add `--profile <name>` for another profile).
