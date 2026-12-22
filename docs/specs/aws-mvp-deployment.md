@@ -57,6 +57,21 @@ OpenTelemetry export (Tier 2), real customer data (`Q12`), `terraform apply` fro
 
 The end-to-end retention flow runs step by step ([runbook](../runbooks/aws-mvp.md)), because `erp_cli execute` needs an exact human confirmation of the run id and destination hash.
 
+## AWS session from GitHub Actions (#251)
+
+[ADR-0042](../adr/0042-aws-session-from-github-actions.md). `.github/workflows/aws-session.yml` calls `scripts/aws_session.py`. Hermetic tests only: `tests/test_aws_session.py`.
+
+| ID | Must always be true | Check |
+| :-- | :-- | :-- |
+| SES-1 | Only a person starts it, from `main`, in the `aws-session` environment. | `test_only_a_person_starts_it_from_main_in_the_protected_environment` |
+| SES-2 | The host is stopped as the last step, also after a failure or a cancel, with fresh credentials. | `test_the_host_is_always_stopped_last` |
+| SES-3 | Its role acts only on instances of this project and reads no secret. | `test_session_role_is_limited_to_this_project` |
+| SES-4 | The public log and summary show no account ID, instance ID or site address, and no file is uploaded. | `test_nothing_private_can_print`, `test_summary_holds_only_names_and_results` |
+| SES-5 | `execute` starts only inside the contact hours, checked before the host starts. | `test_execute_only_inside_the_contact_hours` |
+| SES-6 | Nothing is sent when the smoke or the propose pass fails. The session's customers lose their consent at the end. | `test_a_bad_propose_pass_never_reaches_the_send`, `test_execute_flow_order_and_consent_is_revoked` |
+
+Each `propose` or `execute` session creates two synthetic customers with one cart each (USD 750 and 1,500 with the demo product). With the session's ladder the first offer (10%) needs no person and the second (15%) waits for one.
+
 `terraform plan` is the dry run. `scripts/tf_safe.sh <root> plan|apply|destroy-plan` enforces:
 
 1. Static gates: `fmt -check`, `init`, `validate`, source policy check.

@@ -262,6 +262,11 @@ def main(argv: list[str] | None = None, runner: Runner = _default_runner) -> int
     parser.add_argument("--base-url", required=True, help="terraform output cloudfront_url")
     parser.add_argument("--viewer-token", type=Path)
     parser.add_argument("--approver-token", type=Path)
+    parser.add_argument(
+        "--without-rbac",
+        action="store_true",
+        help="accept SM-4 as not-run: no operator can sign in (ADR-0042)",
+    )
     parser.add_argument("--out", type=Path, required=True, help="report directory")
     parser.add_argument(
         "--apply", action="store_true", help="also run SM-3 host check and SM-5 task"
@@ -301,7 +306,9 @@ def main(argv: list[str] | None = None, runner: Runner = _default_runner) -> int
     for check in checks:
         print(f"{check.id} {check.status:<8} {check.name}: {check.detail}")
     print(f"report: {args.out / 'summary.md'}")
-    return 0 if all(c.status == "pass" for c in checks) else 1
+    accepted = {"SM-4"} if args.without_rbac else set()
+    ok = all(c.status == "pass" or (c.id in accepted and c.status == "not-run") for c in checks)
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

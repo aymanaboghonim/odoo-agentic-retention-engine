@@ -48,3 +48,9 @@ variable "billing_environment" {
   type        = string
   default     = "billing"
 }
+
+variable "session_environment" {
+  description = "GitHub environment of the manual AWS session (#251, ADR-0042): main only, owner is a required reviewer."
+  type        = string
+  default     = "aws-session"
+}

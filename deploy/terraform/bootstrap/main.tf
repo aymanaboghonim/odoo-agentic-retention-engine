@@ -271,3 +271,87 @@ resource "aws_iam_role_policy" "billing" {
   role   = aws_iam_role.billing.id
   policy = data.aws_iam_policy_document.billing.json
 }
+
+# ---------------------------------------------------------------- GitHub OIDC session role
+
+# #251, ADR-0042: .github/workflows/aws-session.yml starts the host, runs checks in the operator
+# container, and stops the host. Its own environment (`aws-session`, owner approves each run), so
+# the deploy job cannot assume this role. A command on the host runs as root there: the approval
+# and main-only code are the control, not this policy.
+data "aws_iam_policy_document" "session_trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${local.github_owner}@${var.github_owner_id}/${local.github_repo}@${var.github_repository_id}:environment:${var.session_environment}"]
+    }
+  }
+}
+
+resource "aws_iam_role" "session" {
+  name                 = "${var.name_prefix}-gha-session"
+  assume_role_policy   = data.aws_iam_policy_document.session_trust.json
+  max_session_duration = 3600
+}
+
+data "aws_iam_policy_document" "session" {
+  statement {
+    sid       = "StartStopOwnInstance"
+    actions   = ["ec2:StartInstances", "ec2:StopInstances"]
+    resources = ["${local.arn_prefix}:ec2:${local.region}:${local.account}:instance/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Project"
+      values   = [local.mvp]
+    }
+  }
+  statement {
+    sid       = "CommandsOnOwnInstance"
+    actions   = ["ssm:SendCommand"]
+    resources = ["${local.arn_prefix}:ec2:${local.region}:${local.account}:instance/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "ssm:resourceTag/Project"
+      values   = [local.mvp]
+    }
+  }
+  statement {
+    sid       = "OnlyTheShellDocument"
+    actions   = ["ssm:SendCommand"]
+    resources = ["${local.arn_prefix}:ssm:${local.region}::document/AWS-RunShellScript"]
+  }
+  statement {
+    sid = "ReadState"
+    actions = [
+      "ec2:DescribeInstances",
+      "ec2:DescribeSecurityGroupRules",
+      "ssm:GetCommandInvocation",
+    ]
+    resources = ["*"] # reads only; no secret values
+  }
+  statement {
+    sid     = "ReadCluster"
+    actions = ["ecs:DescribeContainerInstances", "ecs:DescribeServices", "ecs:ListContainerInstances"]
+    resources = [
+      "${local.arn_prefix}:ecs:${local.region}:${local.account}:cluster/${local.mvp}",
+      "${local.arn_prefix}:ecs:${local.region}:${local.account}:container-instance/${local.mvp}/*",
+      "${local.arn_prefix}:ecs:${local.region}:${local.account}:service/${local.mvp}/*",
+    ]
+  }
+}
+
+resource "aws_iam_role_policy" "session" {
+  name   = "session"
+  role   = aws_iam_role.session.id
+  policy = data.aws_iam_policy_document.session.json
+}
