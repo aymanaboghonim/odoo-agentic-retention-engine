@@ -14,9 +14,12 @@ from alembic.config import Config
 from sqlalchemy import Connection, Engine
 
 from engine.approval_data import InvalidProposalSnapshot, offer_from_record, snapshot_hash
+from engine.config import db_limits
 from engine.policy import Gate, Outcome, as_dict
 from engine.reconcile import HeldEffect
 from engine.runs import TERMINAL_STATES, RunState, validate_transition
+
+MIGRATION_TIMEOUT_MS = 600_000  # 10 minutes, the same deadline as the stack setup
 
 metadata = sa.MetaData()
 
@@ -255,13 +258,16 @@ class ExecutionRecord:
 
 
 def create_engine(database_url: str) -> Engine:
-    return sa.create_engine(database_url, pool_pre_ping=True)
+    url = sa.make_url(database_url)
+    return sa.create_engine(url, pool_pre_ping=True, connect_args=db_limits(url.query))
 
 
 def upgrade_schema(engine: Engine) -> None:
     config = Config()
     config.set_main_option("script_location", str(Path(__file__).parent / "migrations"))
     with engine.begin() as connection:
+        # A migration may rewrite a table: only it gets a longer statement limit (FD-4).
+        connection.execute(sa.text(f"SET LOCAL statement_timeout = {MIGRATION_TIMEOUT_MS}"))
         config.attributes["connection"] = connection
         command.upgrade(config, "head")
 
