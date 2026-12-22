@@ -101,3 +101,33 @@ def test_copy_of_real_tree_still_passes(tmp_path: Path) -> None:
         REPO / ".claude", tmp_path / ".claude", ignore=shutil.ignore_patterns("settings.local.json")
     )
     assert check(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("tools: Read, Glob, Grep", None),
+        ("tools: Read, Bash", "tools must be"),
+        ("tools:\n  - Bash", "tools must be"),
+        ("model: haiku", "tools must be"),
+        ("tools: Read\npermissionMode: bypassPermissions", "may not set permissionMode"),
+        ("tools: Read\nhooks:\n  Stop: x", "may not set hooks"),
+    ],
+)
+def test_an_agent_that_can_do_more_than_read_is_refused(
+    tree: Path, header: str, expected: str | None
+) -> None:
+    agents = tree / ".claude" / "agents"
+    agents.mkdir()
+    (agents / "judge.md").write_text(f"---\nname: judge\ndescription: x\n{header}\n---\n")
+    skill = tree / ".claude" / "skills" / "demo" / "SKILL.md"
+    skill.write_text(skill.read_text() + "\nStart the `judge` agent.\n")
+    errors = check(tree)
+    assert errors == [] if expected is None else any(expected in e for e in errors), errors
+
+
+def test_an_agent_that_no_skill_starts_is_refused(tree: Path) -> None:
+    (tree / ".claude" / "agents").mkdir()
+    text = "---\nname: judge\ndescription: x\ntools: Read\n---\n"
+    (tree / ".claude" / "agents" / "judge.md").write_text(text)
+    assert any("no skill says when" in error for error in check(tree))
